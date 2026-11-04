@@ -8,12 +8,16 @@ import { api } from '../../services/api';
 import { formatAngka, formatJam, formatTanggal, menitDariMs } from '../../lib/format';
 import { tanggalHariIni, tanggalMundur } from '../../lib/periode';
 import { downloadCsv } from '../../lib/csv';
+import { useToast } from '../../hooks/useToast';
+import Toast from '../../components/Toast';
 
 const svg = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' };
 const PREVIEW_ROWS = 100;
 const sesiLabel = (id) => (id ? String(id).replace('SES-', '#') : '—');
 const waktu = (iso) => `${formatTanggal(iso)} · ${formatJam(iso)}`;
 const iso = (v) => (v ? new Date(v).toISOString() : '');
+const wibFormatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta', dateStyle: 'short', timeStyle: 'medium' });
+const wib = (v) => v ? wibFormatter.format(new Date(v)) : '';
 
 // Kolom tabel (render) + kolom CSV (value) per jenis rekap.
 const JENIS = {
@@ -32,20 +36,27 @@ const JENIS = {
       { key: 'health', header: 'Health', render: (r) => (r.health_status ? <HealthStatusBadge status={r.health_status} size="sm" /> : '—') },
     ],
     csv: [
+      { header: 'id', value: (r) => r.id },
       { header: 'session_id', value: (r) => r.session_id },
-      { header: 'waktu', value: (r) => iso(r.created_at) },
+      { header: 'waktu_utc', value: (r) => iso(r.created_at) },
+      { header: 'waktu_wib', value: (r) => wib(r.created_at) },
       { header: 'berat_sampah_kg', value: (r) => r.berat_sampah_total },
       { header: 'berat_minyak_kg', value: (r) => r.berat_minyak_total },
       { header: 'yield_persen', value: (r) => r.yield_percent },
       { header: 'prediksi_yield_ai_persen', value: (r) => r.predicted_yield },
+      { header: 'actual_yield_prediksi_persen', value: (r) => r.actual_yield },
       { header: 'suhu_pirolisis_avg_c', value: (r) => r.suhu_pirolisis_avg },
       { header: 'suhu_tungku_avg_c', value: (r) => r.suhu_tungku_avg },
+      { header: 'suhu_pirolisis_filtered_c', value: (r) => r.suhu_pirolisis_filtered },
+      { header: 'suhu_tungku_filtered_c', value: (r) => r.suhu_tungku_filtered },
       { header: 'setpoint_pirolisis_bawah_c', value: (r) => r.pirolisis_setpoint?.bawah },
       { header: 'setpoint_pirolisis_atas_c', value: (r) => r.pirolisis_setpoint?.atas },
       { header: 'setpoint_tungku_bawah_c', value: (r) => r.tungku_setpoint?.bawah },
       { header: 'setpoint_tungku_atas_c', value: (r) => r.tungku_setpoint?.atas },
       { header: 'durasi_menit', value: (r) => menitDariMs(r.waktu_proses_ms) },
+      { header: 'durasi_ms', value: (r) => r.waktu_proses_ms },
       { header: 'status_health', value: (r) => r.health_status },
+      { header: 'keterangan_health', value: (r) => r.health_description },
     ],
     ringkas: (rows) => {
       const sum = (k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
@@ -67,7 +78,9 @@ const JENIS = {
       { key: 'ket', header: 'Keterangan', render: (r) => <span className="text-tinta-60 text-[13px]">{r.keterangan}</span> },
     ],
     csv: [
-      { header: 'waktu', value: (r) => iso(r.created_at) },
+      { header: 'id', value: (r) => r.id },
+      { header: 'waktu_utc', value: (r) => iso(r.created_at) },
+      { header: 'waktu_wib', value: (r) => wib(r.created_at) },
       { header: 'session_id', value: (r) => r.session_id },
       { header: 'status', value: (r) => r.status },
       { header: 'keterangan', value: (r) => r.keterangan },
@@ -94,7 +107,9 @@ const JENIS = {
       { key: 'alasan', header: 'Alasan', render: (r) => <span className="text-tinta-60 text-[13px]">{r.reason}</span> },
     ],
     csv: [
-      { header: 'waktu', value: (r) => iso(r.created_at) },
+      { header: 'id', value: (r) => r.id },
+      { header: 'waktu_utc', value: (r) => iso(r.created_at) },
+      { header: 'waktu_wib', value: (r) => wib(r.created_at) },
       { header: 'aksi', value: (r) => r.action },
       { header: 'sumber', value: (r) => r.source },
       { header: 'suhu_pirolisis_c', value: (r) => r.suhu_pirolisis },
@@ -129,6 +144,7 @@ export default function Rekap() {
   const [dari, setDari] = useState(tanggalMundur(29));
   const [sampai, setSampai] = useState(tanggalHariIni());
   const [preset, setPreset] = useState('30');
+  const { toast, toastProps } = useToast();
 
   const rentangValid = !dari || !sampai || dari <= sampai;
   const query = new URLSearchParams({ ...(dari && { dari }), ...(sampai && { sampai }) }).toString();
@@ -138,7 +154,9 @@ export default function Rekap() {
   );
 
   const def = JENIS[jenis];
-  const rows = useMemo(() => data?.rows || [], [data]);
+  // Hasil request sebelumnya tidak boleh diunduh dengan jenis/nama filter baru.
+  const matches = data?.jenis === jenis && (data?.dari || '') === dari && (data?.sampai || '') === sampai;
+  const rows = useMemo(() => matches ? data.rows : [], [data, matches]);
   const ringkasan = useMemo(() => def.ringkas(rows), [def, rows]);
 
   function pilihPreset(p) {
@@ -149,8 +167,18 @@ export default function Rekap() {
   }
 
   function unduh() {
+    if (!rentangValid || !matches || loading || error || !rows.length) return;
+    if (data.total !== rows.length) {
+      toast('Jumlah data belum lengkap. Muat ulang rekap sebelum mengunduh.', 'error');
+      return;
+    }
     const nama = `amor-rekap-${jenis}-${dari || 'awal'}_sd_${sampai || 'sekarang'}.csv`;
-    downloadCsv(nama, def.csv, rows);
+    try {
+      downloadCsv(nama, def.csv, rows);
+      toast(`Unduhan CSV berisi ${formatAngka(rows.length)} baris telah dimulai.`);
+    } catch {
+      toast('CSV gagal disiapkan. Silakan coba lagi.', 'error');
+    }
   }
 
   return (
@@ -195,7 +223,7 @@ export default function Rekap() {
             </div>
             <button
               onClick={unduh}
-              disabled={loading || !!error || rows.length === 0}
+              disabled={!rentangValid || !matches || loading || !!error || rows.length === 0}
               className="btn btn-primary px-[18px] py-[10px] text-[14px] ml-auto disabled:opacity-60 max-[640px]:ml-0 max-[640px]:w-full"
             >
               <svg viewBox="0 0 24 24" className="w-4 h-4" {...svg} strokeWidth="1.9">
@@ -236,6 +264,7 @@ export default function Rekap() {
           emptyMessage="Tidak ada data pada rentang tanggal ini."
         />
       </Reveal>
+      <Toast {...toastProps} />
     </>
   );
 }

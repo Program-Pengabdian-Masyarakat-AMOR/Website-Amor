@@ -5,12 +5,39 @@ import { asyncHandler } from '../middleware/error.js';
 import { getBridgeStatus, getLatestTelemetry } from '../services/firebaseBridge.js';
 import { getAiEngineStatus } from '../services/aiEngine.js';
 import { getFeederAutomationStatus } from '../services/feederAutomation.js';
+import { connectionMonitor, MONITORING_STALE_AFTER_S } from '../services/systemConnections.js';
 
 const router = Router();
 const serverStartedAt = new Date();
 
 // Data Firebase dianggap "basi" bila node monitoring tidak berubah selama ini (detik).
-const STALE_AFTER_S = Number(process.env.MONITORING_STALE_AFTER_S) || 120;
+const STALE_AFTER_S = MONITORING_STALE_AFTER_S;
+
+// Operator hanya menerima ringkasan koneksi; statistik akun dan detail server tetap khusus admin.
+router.get('/connections', allow('admin', 'operator'), asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await connectionMonitor.refresh());
+}));
+
+router.get('/connection-logs', allow('admin'), asyncHandler(async (req, res) => {
+  const { component, before } = req.query;
+  if (component && !['backend', 'firebase', 'database', 'telemetry'].includes(component)) {
+    return res.status(400).json({ message: 'Komponen tidak dikenal.' });
+  }
+  if (before && (typeof before !== 'string' || !/^[1-9]\d*$/.test(before) || !Number.isSafeInteger(Number(before)) || Number(before) > 2147483647)) {
+    return res.status(400).json({ message: 'Cursor log tidak valid.' });
+  }
+  const rows = await prisma.systemConnectionLog.findMany({
+    where: { ...(component && { component }), ...(before && { id: { lt: Number(before) } }) },
+    orderBy: { id: 'desc' },
+    take: 26,
+  });
+  const hasMore = rows.length > 25;
+  const page = rows.slice(0, 25);
+  res.set('Cache-Control', 'no-store');
+  res.json({ rows: page.map((r) => ({ id: r.id, component: r.component, status: r.status, message: r.message, created_at: r.createdAt })),
+    next_cursor: hasMore ? page.at(-1).id : null });
+}));
 
 async function databaseStatus() {
   const t0 = Date.now();

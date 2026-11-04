@@ -95,6 +95,19 @@ export const handlers = [
   }),
 
   // GET /api/system/status (admin)
+  http.get(`${BASE}/system/connections`, () => HttpResponse.json({
+    checked_at: new Date().toISOString(), backend: { ok: true }, database: { ok: true, latency_ms: 3 },
+    firebase: { mode: 'simulator', connected: true, stale: false, stale_after_s: 120, last_monitoring_at: new Date().toISOString() },
+  })),
+  http.get(`${BASE}/system/connection-logs`, ({ request }) => {
+    const component = new URL(request.url).searchParams.get('component');
+    const rows = [
+      { id: 2, component: 'firebase', status: 'simulator', message: 'Firebase digantikan simulator lokal.', created_at: new Date().toISOString() },
+      { id: 1, component: 'backend', status: 'started', message: 'Contoh riwayat koneksi (mode mock).', created_at: new Date().toISOString() },
+    ].filter((row) => !component || row.component === component);
+    return HttpResponse.json({ rows, next_cursor: null });
+  }),
+
   http.get(`${BASE}/system/status`, () =>
     HttpResponse.json({
       overall: 'normal',

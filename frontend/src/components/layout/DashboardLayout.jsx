@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import { useAuth } from '../../context/AuthContext';
+import OperatorConnections from '../OperatorConnections';
 
 // Layout privat: sidebar tetap di desktop (≥768px), drawer geser di mobile.
 export default function DashboardLayout() {
+  const { role } = useAuth();
   const [open, setOpen] = useState(false);
 
   // Kunci scroll body + tutup dengan Esc saat drawer terbuka.
@@ -53,7 +56,8 @@ export default function DashboardLayout() {
         </div>
       )}
 
-      <main className="w-full max-w-[1240px] px-9 pt-[30px] pb-14 max-md:px-4 max-md:pt-5 max-md:pb-10">
+      <main className="w-full min-w-0 max-w-[1240px] px-9 pt-[30px] pb-14 max-md:px-4 max-md:pt-5 max-md:pb-10">
+        {role === 'operator' && <OperatorConnections />}
         <Outlet />
       </main>
     </div>

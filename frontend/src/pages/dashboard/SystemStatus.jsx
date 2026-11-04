@@ -5,6 +5,7 @@ import SensorCard from '../../components/SensorCard';
 import HealthStatusBadge from '../../components/HealthStatusBadge';
 import Reveal from '../../components/Reveal';
 import Toast from '../../components/Toast';
+import ConnectionLogs from '../../components/ConnectionLogs';
 import { api } from '../../services/api';
 import { useToast } from '../../hooks/useToast';
 import { getSocket } from '../../services/socket';
@@ -211,6 +212,8 @@ export default function SystemStatus() {
           ]}
         />
       </div>
+
+      <ConnectionLogs />
 
       {/* Data terkini */}
       <Reveal delay={60} className="flex items-end justify-between gap-3 mb-3 flex-wrap">

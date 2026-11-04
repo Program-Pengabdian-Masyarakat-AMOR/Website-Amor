@@ -8,7 +8,9 @@
 import { io } from 'socket.io-client';
 import { getToken } from './api';
 
-const URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:4000';
+// Tanpa override, Socket.IO memakai origin halaman (reverse proxy Nginx di produksi).
+// Development tetap mendapat localhost:4000 dari .env.development.
+const URL = import.meta.env.VITE_SOCKET_URL || undefined;
 
 let socket = null;
 

@@ -1,0 +1,9 @@
+{
+  "reference": "GANTI: identitas snapshot DB, waktu pengambilan, dan penanggung jawab",
+  "period": { "dari": "YYYY-MM-DD", "sampai": "YYYY-MM-DD" },
+  "recap": {
+    "production": { "count": 0, "ids": [], "samples": [] },
+    "health": { "count": 0, "ids": [], "samples": [] },
+    "feeder": { "count": 0, "ids": [], "samples": [] }
+  }
+}

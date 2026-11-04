@@ -1,0 +1,15 @@
+{
+  "name": "amor-local-checks",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.6.0" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:smoke": "node tests/run-smoke.mjs",
+    "test:smoke:demo": "node tests/run-smoke.mjs --demo",
+    "test:smoke:deployment": "node --env-file=.env.deployment-smoke node_modules/@playwright/test/cli.js test --config tests/deployment/playwright.config.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1"
+  }
+}
