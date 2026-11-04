@@ -2,7 +2,8 @@
 
 Audit difokuskan pada perubahan monitoring koneksi, log admin, ekspor CSV, smoke test lokal/demo,
 dan persiapan rilis. Baseline Git: `7116ac9a7e6e04309bb68befd805bf6bb0852189`.
-Tidak ada akses/perubahan VPS, deployment atau pengujian terhadap `amor.co.id` pada finalisasi ini.
+Audit awal dilakukan tanpa akses VPS. Setelah izin lanjutan pengguna, pemeriksaan VPS read-only dijalankan
+dan dicatat di [VPS_READINESS.md](VPS_READINESS.md). Tidak ada deployment atau perubahan konfigurasi/data VPS.
 Panduan operasional disiapkan di [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Temuan yang diperbaiki
@@ -96,8 +97,9 @@ Referensi advisory: [proxy-addr](https://github.com/advisories/GHSA-jqcg-44mw-7w
 
 ## Batas hasil dan pekerjaan tim deployment
 
-- Kode dan migrasi diverifikasi di lokal; kompatibilitas Linux/native ONNX, Nginx/TLS, Firebase nyata dan perangkat
-  tetap perlu verifikasi lingkungan deployment. Tidak ada klaim rilis telah terpasang atau lulus di VPS.
+- Kode dan migrasi diverifikasi di lokal. Audit VPS lanjutan membuktikan CPU ONNX/model terpasang dapat melakukan inferensi,
+  schema lama cocok, serta konfigurasi Nginx/TLS sesuai. Instalasi rilis baru dan koneksi aplikasi ke Firebase/perangkat
+  setelah restart tetap perlu verifikasi. Tidak ada klaim rilis baru telah dipasang di VPS.
 - Template [smoke deployment](tests/deployment/PLAN.md) hanya disiapkan dan **belum dijalankan**.
 - Log DB putus memakai buffer maksimal 1.000 transisi dalam memori; buffer hilang bila proses mati.
   Belum ada retensi/arsip otomatis untuk log tersimpan.
@@ -107,3 +109,10 @@ Referensi advisory: [proxy-addr](https://github.com/advisories/GHSA-jqcg-44mw-7w
 
 Status serah terima: perubahan siap ditinjau dan didorong dari branch terpisah. Penerimaan deployment
 memerlukan verifikasi server dan peninjauan advisory tersisa sesuai panduan deployment.
+
+## Pemeriksaan lanjutan VPS atas izin pengguna
+
+Lihat [VPS_READINESS.md](VPS_READINESS.md). Lingkungan Node 22.23.1, Prisma 5.22.0, schema/migrasi lama,
+CPU ONNX/model terpasang, TLS dan reverse proxy cocok. 17 tes lokal dan 16 smoke browser juga lulus
+menggunakan Node 22.23.1. Panduan diperbarui untuk environment aktif di checkout, backup tanpa CLI sqlite3
+dan instalasi CPU ONNX tanpa download GPU. Tidak ada perubahan kode/data/layanan di VPS.

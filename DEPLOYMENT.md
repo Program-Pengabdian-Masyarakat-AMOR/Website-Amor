@@ -3,6 +3,7 @@
 Dokumen serah terima untuk pengelola server. Perintah Linux di bawah adalah panduan untuk dijalankan
 oleh tim deployment setelah meninjau target dan backup. **Tidak dijalankan pada VPS saat finalisasi kode ini.**
 Hasil pemeriksaan lokal dan temuan dependency tersedia di [AUDIT.md](AUDIT.md).
+Pemeriksaan VPS read-only tanggal 4 November 2026 tersedia di [VPS_READINESS.md](VPS_READINESS.md).
 
 ## 1. Isi rilis dan prasyarat
 
@@ -11,15 +12,16 @@ Hasil pemeriksaan lokal dan temuan dependency tersedia di [AUDIT.md](AUDIT.md).
 - Migrasi baru: `20261104090000_system_connection_logs`, hanya menambah tabel dan indeks.
   Migrasi tidak menghapus atau mengubah data bisnis. Migrasi lain yang belum terpasang tetap harus ditinjau.
 - SQLite tetap digunakan pada rilis ini. Jangan mengganti provider database saat memasang rilis.
-- Gunakan Node.js **24** yang sudah diuji di lingkungan tim (pemeriksaan lokal: 24.15.0) dan npm yang sesuai lockfile.
+- VPS memakai Node.js **22.23.1** dan npm **10.9.8**. Pertahankan runtime ini untuk rilis tersebut;
+  upgrade Node bukan prasyarat pemasangan. Pengujian lokal juga memakai Node 24.15.0.
   Minimum tooling pengujian: Node 20.6. Dependency native Prisma/ONNX perlu diinstal pada OS target.
   Jangan menyalin `node_modules` dari Windows ke Linux.
 - Catat commit rilis dan commit sebelumnya. Tinjau temuan moderate yang tersisa pada dependency sebelum GO.
   Tidak ada upgrade mayor Firebase atau React Router pada rilis ini. Tooling Vite juga masih memiliki advisory high;
   gunakan hanya untuk build/pratinjau lokal dan jangan sajikan server development ke publik.
 
-Path berikut adalah referensi dari pemeriksaan sebelumnya, bukan hasil pengecekan VPS terkini.
-Pengelola wajib mencocokkannya dengan `WorkingDirectory`, `EnvironmentFile`, user layanan dan Nginx:
+Path berikut dikonfirmasi lewat pemeriksaan read-only 4 November 2026. Cocokkan ulang bila konfigurasi
+server berubah sebelum jadwal pemasangan. Layanan berjalan sebagai user/group `amor`:
 
 | Item | Referensi |
 |---|---|
@@ -28,8 +30,12 @@ Pengelola wajib mencocokkannya dengan `WorkingDirectory`, `EnvironmentFile`, use
 | Folder frontend yang disajikan | `/var/www/amor/frontend/dist` |
 | Database persisten | `/var/lib/amor/amor.db` |
 | Kredensial Firebase | `/var/lib/amor/serviceAccount.json` |
+| Environment aktif | `/var/www/amor/backend/.env`, mode `0600`, milik user `amor` |
 
-Rahasia dan database harus tetap di luar folder rilis. Pertahankan `.env`/EnvironmentFile, JWT_SECRET,
+Database dan service account Firebase sudah berada di luar checkout. Environment aktif masih di
+`backend/.env`; saat memakai checkout rilis terpisah, pengelola harus menyalinnya secara aman atau
+menyediakan secret loader yang setara, dengan izin `0600` dan kepemilikan user layanan.
+Pertahankan `.env`/EnvironmentFile, JWT_SECRET,
 akun, Firebase, model ONNX dan konfigurasi mesin yang sudah digunakan. Jangan menyalin `.env.example`
 menimpa konfigurasi produksi. Jangan menjalankan `seed`, `prisma migrate dev`, `db push`, atau reset database.
 
@@ -59,7 +65,7 @@ menimpa konfigurasi produksi. Jangan menjalankan `seed`, `prisma migrate dev`, `
 
    ```sh
    cd /path/ke/checkout-rilis/backend
-   npm ci --include=dev
+   ONNXRUNTIME_NODE_INSTALL=skip npm ci --include=dev
    npm run prisma:generate
    cd ../frontend
    npm ci --include=dev
@@ -70,6 +76,11 @@ menimpa konfigurasi produksi. Jangan menjalankan `seed`, `prisma migrate dev`, `
    masuk ke bundle; jangan masukkan JWT, password atau private key. API menggunakan `/api` dan Socket.IO
    mengikuti origin web. Perintah build di atas menimpa nilai development melalui environment proses.
    Tidak perlu memasang dependency Playwright root pada VPS untuk menjalankan aplikasi.
+
+   Backend memilih ONNX provider `cpu`. `ONNXRUNTIME_NODE_INSTALL=skip` melewati download tambahan
+   provider GPU/CUDA; binary CPU tetap berasal dari paket. CPU ONNX 1.27.0 dan ketiga model telah berhasil
+   diuji di VPS. Library CUDA/TensorRT opsional memiliki dependency GPU yang tidak tersedia di sana;
+   itu tidak menghalangi konfigurasi CPU dan tidak memerlukan pemasangan driver GPU untuk rilis ini.
 
 5. Cocokkan model `backend/models`/`AI_MODEL_DIR` dengan rilis sebelumnya. Jangan menimpa model khusus server.
    Bila instalasi native gagal, hentikan pemasangan dan perbaiki dependency OS/arsitektur dahulu.
@@ -90,16 +101,37 @@ restart dapat memutus koneksi sementara. Pastikan tidak ada proses lain yang mas
    sudo systemctl stop amor-backend
    ```
 
-3. Buat backup SQLite konsisten menggunakan SQLite backup API/CLI. Contoh berikut memakai `sqlite3` dan path yang
-   **sudah diverifikasi pengelola**; folder tujuan harus sudah dibuat dengan izin terbatas dan nama backup harus baru:
+3. Buat backup SQLite konsisten. **CLI `sqlite3` belum tersedia di VPS saat pemeriksaan.**
+   Alternatif berikut hanya boleh dijalankan setelah langkah 2 dan setelah semua writer DB lain berhenti.
+   Ganti tujuan backup dengan path baru dalam folder berizin terbatas yang sudah disiapkan pengelola.
+   Skrip menolak journal/WAL dan file tujuan yang sudah ada, lalu memeriksa backup melalui koneksi read-only:
 
    ```sh
-   sqlite3 /var/lib/amor/amor.db ".backup '/path/backup-terbatas/amor-sebelum-rilis.db'"
-   sqlite3 /path/backup-terbatas/amor-sebelum-rilis.db 'PRAGMA integrity_check;'
+   python3 - <<'PY'
+   import os, pathlib, shutil, sqlite3
+   source = pathlib.Path('/var/lib/amor/amor.db')
+   target = pathlib.Path('/path/backup-terbatas/amor-sebelum-rilis.db')
+   if any(pathlib.Path(str(source) + suffix).exists() for suffix in ['-wal', '-shm', '-journal']):
+       raise SystemExit('Ada journal/WAL: hentikan prosedur copy dan gunakan SQLite backup API/CLI.')
+   with source.open('rb') as src, target.open('xb') as dst:
+       os.chmod(str(target), 0o600)
+       shutil.copyfileobj(src, dst)
+       dst.flush()
+       os.fsync(dst.fileno())
+   connection = sqlite3.connect(target.resolve().as_uri() + '?mode=ro', uri=True)
+   try:
+       result = connection.execute('PRAGMA integrity_check').fetchall()
+       if result != [('ok',)]:
+           raise SystemExit('Backup tidak valid; jangan lanjutkan migrasi.')
+   finally:
+       connection.close()
+   print('Backup valid; simpan sebelum migrasi.')
+   PY
    ```
 
-   Hasil integrity check harus `ok`. Bila memakai copy file sebagai alternatif, pastikan semua writer telah berhenti
-   dan tangani file journal/WAL secara konsisten; jangan copy file `.db` yang masih ditulis lalu menganggapnya backup utuh.
+   Tidak adanya journal bukan bukti semua writer berhenti: pengelola tetap wajib memastikan layanan/writer
+   telah dihentikan. Jika SQLite CLI disediakan tim nantinya, `.backup` dan `PRAGMA integrity_check`
+   merupakan alternatif; jangan copy file `.db` yang masih ditulis lalu menganggapnya backup utuh.
 
 4. Dari backend checkout rilis baru, dengan environment produksi yang benar dan sebagai user yang punya izin DB,
    jalankan migrasi. Gunakan mekanisme EnvironmentFile/secret loader milik tim; Prisma CLI perlu memperoleh
@@ -169,5 +201,5 @@ melalui GET bawaan aplikasi; CRUD hanya untuk staging terisolasi. Jangan menjala
 - Log koneksi tidak memiliki retensi otomatis; tim perlu memantau pertumbuhan SQLite/disk dan menentukan kebijakan arsip.
 - Saat DB putus, buffer proses menampung maksimal 1.000 transisi terakhir. Buffer hilang jika proses berhenti sebelum tersimpan.
 - Ekspor CSV lengkap masih berada di memori server/browser. Gunakan rentang tanggal untuk data besar dan pantau RAM/latensi.
-- Uji lokal memakai simulator, bukan perangkat/Firebase produksi. Instalasi native Linux, TLS/Nginx dan koneksi perangkat
-  wajib dibuktikan pada lingkungan deployment oleh pengelola.
+- Uji lokal memakai simulator. CPU ONNX yang terpasang, TLS dan konfigurasi Nginx telah diperiksa read-only di VPS.
+  Instalasi dependency rilis yang baru serta koneksi Firebase/perangkat setelah restart tetap diverifikasi pengelola.

@@ -44,7 +44,8 @@ Hard safety tetap independen dari AI. Gas, status mesin, hard cutoff pirolisis, 
 
 ## Menjalankan
 
-Gunakan Node.js 24 (pemeriksaan lokal: 24.15.0); tooling pengujian di root memerlukan minimum 20.6.
+VPS memakai Node.js 22.23.1; versi ini dapat dipertahankan untuk rilis. Pengujian lokal juga memakai Node 24.15.0.
+Tooling pengujian di root memerlukan minimum 20.6.
 
 ```bash
 npm install

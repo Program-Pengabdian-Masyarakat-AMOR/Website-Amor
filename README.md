@@ -84,6 +84,7 @@ Mode cepat tanpa jendela browser tetap tersedia melalui `npm run test:smoke`.
 
 Panduan pemasangan rilis, migrasi, backup, verifikasi dan rollback untuk pengelola server tersedia
 di [DEPLOYMENT.md](DEPLOYMENT.md). Hasil audit dan batas verifikasi ada di [AUDIT.md](AUDIT.md).
+Kecocokan lingkungan VPS yang diperiksa read-only tersedia di [VPS_READINESS.md](VPS_READINESS.md).
 
 Rancangan pengujian deployment tersedia di [tests/deployment/PLAN.md](tests/deployment/PLAN.md),
 termasuk matriks otomatis/manual, konfigurasi contoh dan manifest referensi CSV.
