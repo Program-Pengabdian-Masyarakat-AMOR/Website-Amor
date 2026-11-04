@@ -1,5 +1,5 @@
-// Prisma schema — dev pakai SQLite. Untuk produksi, ganti provider ke "postgresql"
-// dan DATABASE_URL ke connection string PostgreSQL.
+// SQLite untuk development dan rilis ini. Produksi memakai DATABASE_URL absolut
+// ke database persisten di luar checkout; lihat ../../DEPLOYMENT.md.
 generator client {
   provider = "prisma-client-js"
 }
@@ -89,4 +89,15 @@ model SiteContent {
   value     String
   updatedBy String?
   updatedAt DateTime @updatedAt
+}
+
+// Transisi koneksi, bukan satu catatan pada setiap polling.
+model SystemConnectionLog {
+  id        Int      @id @default(autoincrement())
+  component String
+  status    String
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([component, id])
 }

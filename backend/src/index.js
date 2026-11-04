@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { initBridge } from './services/firebaseBridge.js';
 import { warmupAiEngine } from './services/aiEngine.js';
+import { connectionMonitor, startConnectionMonitor } from './services/systemConnections.js';
 
 const app = createApp();
 const httpServer = createServer(app);
@@ -38,7 +39,8 @@ io.on('connection', (socket) => {
 });
 
 // Jembatan Firebase → emit realtime ke room sesuai role.
-initBridge(io);
+initBridge(io, { onConnectionChange: (status) => connectionMonitor.observeFirebase(status).catch(() => console.error('[connections] Pemeriksaan Firebase gagal.')) });
+startConnectionMonitor(io).catch((e) => console.error('[connections] Pemeriksaan awal gagal:', e.message));
 warmupAiEngine().catch((e) => console.error('[ai] warmup gagal:', e.message));
 
 httpServer.listen(env.port, () => {

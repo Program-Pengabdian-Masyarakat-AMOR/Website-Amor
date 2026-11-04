@@ -28,7 +28,8 @@ hasil olahan.
 
 ## Menjalankan secara lokal
 
-Butuh [Node.js](https://nodejs.org/) versi 18 ke atas.
+Gunakan [Node.js](https://nodejs.org/) 24 (pemeriksaan lokal: 24.15.0). Lihat [panduan deployment](../DEPLOYMENT.md)
+untuk build produksi dengan API dan Socket.IO pada origin yang sama.
 
 ```bash
 # pasang dependency

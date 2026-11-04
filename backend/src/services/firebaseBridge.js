@@ -27,6 +27,7 @@ let control = {
 };
 let db = null;
 let ioRef = null;
+let onConnectionChange = () => {};
 let prevStatus = null;
 let monitoring = {};
 let activeSession = null;
@@ -111,7 +112,9 @@ function emitControlUpdate() {
 }
 
 function emitFirebaseStatus() {
-  emitAdmin('firebase-connection', getBridgeStatus());
+  const status = getBridgeStatus();
+  emitAdmin('firebase-connection', status);
+  onConnectionChange(status);
 }
 
 let pushTimer = null;
@@ -504,8 +507,9 @@ export async function setKontrol({ blower, feeder, alarm }) {
   return getControl();
 }
 
-export function initBridge(io) {
+export function initBridge(io, options = {}) {
   ioRef = io;
+  onConnectionChange = options.onConnectionChange || (() => {});
   db = getDb();
   initFeederAutomation({ io, apply: applyFeederState, readControl: () => control });
 

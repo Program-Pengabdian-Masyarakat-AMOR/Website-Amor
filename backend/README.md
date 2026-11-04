@@ -15,12 +15,17 @@ Halaman login web ada di alamat tersamar **`/administrator/login`** (tidak ditau
 
 Diagram lengkap ada di `docs/diagrams/`.
 
-### Deploy pembaruan role (server produksi)
+### Deployment
+
+Panduan rilis terbaru (backup, environment, migrasi, build, verifikasi dan rollback):
+[DEPLOYMENT.md](../DEPLOYMENT.md). Gunakan `npm ci` untuk memasang versi dari lockfile.
+Rilis terbaru juga menambah tabel `SystemConnectionLog`. Contoh akun di bawah hanya diperlukan
+untuk penyiapan role pertama kali, bukan setiap pembaruan.
 
 ```bash
-npm install
+npm ci
 npm run prisma:generate
-npm run prisma:deploy          # menambah tabel SiteContent
+npm run prisma:deploy          # menerapkan migrasi yang belum terpasang
 # buat akun management (AMAN: tidak menghapus data lain)
 npm run user:create -- --username <nama> --password "<sandi min 8 karakter>" --role management
 ```
@@ -39,7 +44,7 @@ Hard safety tetap independen dari AI. Gas, status mesin, hard cutoff pirolisis, 
 
 ## Menjalankan
 
-Butuh Node.js 18+.
+Gunakan Node.js 24 (pemeriksaan lokal: 24.15.0); tooling pengujian di root memerlukan minimum 20.6.
 
 ```bash
 npm install
@@ -96,6 +101,8 @@ Koefisien `AI_MPC_PYRO_DROP_C` dan `AI_MPC_FURNACE_DROP_C` **harus dikalibrasi d
 - `PUT /api/control/setpoint`
 - `PUT /api/control/kontrol`
 - `GET /api/system/status` — health check koneksi Firebase, database, AI, server (admin)
+- `GET /api/system/connections` — ringkasan koneksi tanpa detail akun/server (admin/operator)
+- `GET /api/system/connection-logs?component=firebase&before=123` — log admin, pagination 25 baris
 - `GET /api/recap/production|health|feeder?dari=YYYY-MM-DD&sampai=YYYY-MM-DD` — data lampau untuk rekap (admin)
 - `GET /api/site-content/landing-stats` (publik) · `PUT` (management) — statistik landing page
 - endpoint AI/status/feeder-mode yang didaftarkan di routes AI

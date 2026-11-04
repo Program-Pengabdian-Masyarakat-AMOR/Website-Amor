@@ -5,7 +5,9 @@ function sel(v) {
   if (v == null) return '';
   if (typeof v === 'number') return Number.isFinite(v) ? String(v).replace('.', ',') : '';
   if (typeof v === 'boolean') return v ? 'ya' : 'tidak';
-  const s = String(v);
+  // Teks bebas tidak boleh dieksekusi sebagai formula ketika dibuka di spreadsheet.
+  const raw = String(v);
+  const s = /^[\s\uFEFF]*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
