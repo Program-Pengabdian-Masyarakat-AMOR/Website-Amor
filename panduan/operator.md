@@ -122,22 +122,26 @@ Tiga mode:
 |---|---|
 | **OFF** | AI tidak menghitung dan tidak menggerakkan apa pun. |
 | **OBSERVE** | AI menghitung rekomendasi dan menampilkannya, **tanpa** menggerakkan feeder. Aman untuk mengumpulkan data. |
-| **AUTO** | AI **boleh menggerakkan feeder fisik** setelah semua syarat keamanan lolos. Perlu konfirmasi lewat kotak dialog. |
+| **AUTO** | **Terkunci.** Tombolnya tetap terlihat tetapi tidak dapat dipilih, karena model feeder masih berstatus alat bantu keputusan dan belum divalidasi pada mesin AMOR. Membukanya butuh keputusan tim teknis setelah uji lapangan. |
 
-**AUTO hanya bertindak kalau semua syarat ini terpenuhi:** mesin sedang running, gas tidak terdeteksi,
-suhu berada di dalam pita Anda sekaligus batas aman perangkat, setpoint masih di dalam rentang yang
-dikenal model, masa tunggu (cooldown) sudah selesai, dan tidak sedang ada manual override.
-Kalau satu saja tidak terpenuhi, AI menahan diri.
+**Pakai OBSERVE untuk operasi normal.** AI menghitung rekomendasi, Anda yang memutuskan dan
+menjalankan. Panel **"Status AI feeder dinamis"** menampilkan tingkat rekomendasi:
 
-Panel **"Keputusan terakhir"** menunjukkan alasan keputusan AI terakhir beserta tren suhu yang dipakainya.
+| Tingkat | Artinya untuk Anda |
+|---|---|
+| **MONITOR** | Tidak ada indikasi perlu menambah bahan baku. Cukup dipantau. |
+| **REVIEW** | Layak diperiksa. Lihat suhu dan sisa bahan baku, lalu putuskan sendiri. |
+| **PRIORITY REVIEW** | Model menyarankan penambahan bahan baku. Periksa kondisi reaktor, lalu putuskan. |
+| **INHIBITED** | Rekomendasi ditahan: ada guard keselamatan (gas, suhu, mesin tidak jalan) atau data/model tidak tersedia. **Jangan** mengandalkan AI selama ini muncul. |
 
-> ⚠️ **Rekomendasi: pakai OBSERVE dulu.** Model AI saat ini masih dilatih dari data sintetis dan
-> koefisien MPC belum dikalibrasi pada mesin sungguhan. Sebelum AUTO dipakai sebagai operasi
-> normal, jalankan OBSERVE dulu untuk mengumpulkan data mesin asli dan bandingkan rekomendasi AI
-> dengan keputusan Anda sendiri. Kalau ragu, AUTO jangan diaktifkan.
+Tingkat ini **saran, bukan perintah**. Keputusan menambah bahan baku tetap pada Anda, dan setiap
+rekomendasi perlu diperiksa dulu di lapangan.
 
-Kalau tombol AUTO tidak bisa diklik, biasanya setpoint yang terpasang berada di luar rentang yang
-dikenal model — pesan alasannya muncul di layar.
+Panel yang sama juga menunjukkan alasan keputusan terakhir, tren suhu yang dipakai, pita setpoint
+aktif, dan ambang model (0,41).
+
+> ⚠️ Model masih dilatih dari data sintetis dan koefisien MPC belum dikalibrasi pada mesin
+> sungguhan. Perlakukan angkanya sebagai masukan tambahan, bukan pengganti pengamatan langsung.
 
 ---
 
@@ -173,3 +177,5 @@ dikenal model — pesan alasannya muncul di layar.
 | Sesi selesai tapi tidak muncul di riwayat | Kemungkinan mesin tidak mengirim FINISH. Catat jam dan sesinya, lalu laporkan. |
 | Timer kembali ke 00:00 saat produksi | Laporkan — ini seharusnya tidak terjadi lagi. |
 | Mode AI tidak bisa diubah | Pastikan Anda masuk sebagai **Operator**; peran lain tidak punya hak ini. |
+| Tombol **AUTO** tidak bisa diklik | Memang terkunci — lihat bagian AI Feeder. Pakai OBSERVE. |
+| Rekomendasi selalu **INHIBITED** | Biasanya ada guard aktif (gas, mesin idle, suhu di luar batas) atau setpoint di luar rentang model. Alasannya tertulis di panel yang sama. |

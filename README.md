@@ -3,6 +3,17 @@
 Website publik dan dashboard mesin pirolisis. Frontend berada di `frontend/`, backend di `backend/`.
 Panduan masing-masing aplikasi tersedia di README folder tersebut.
 
+## Model AI v2
+
+Backend memakai **empat** model ONNX dari paket `AMOR_ONNX_v2` (`backend/models/`):
+Yield (acuan hasil **L/kg**), Quality (**skor performa 0–100**), Feeder (rekomendasi, ambang 0,41),
+dan Monthly Health. Kontraknya *breaking* dibanding v1 — arti keluaran Yield berubah dari persen
+menjadi L/kg, dan model Feeder kini **decision support** sehingga mode AUTO dikunci.
+
+Rincian kontrak, rumus fitur yang diturunkan, satuan yang masih perlu dikalibrasi, dan tingkat
+rekomendasi MONITOR/REVIEW/PRIORITY_REVIEW/INHIBITED ada di [AI-V2-KONTRAK.md](AI-V2-KONTRAK.md).
+Perubahan ini menyertakan migrasi `20261201210000_ai_v2_quality_and_yield_reference`.
+
 ## Panduan pemakaian
 
 Panduan operasional untuk pengguna akhir (tanpa istilah teknis) ada di [panduan/](panduan/README.md):
