@@ -216,6 +216,10 @@ export default function SystemStatus() {
             ['Model dimuat', ai ? `${modelOk} dari ${models.length}` : '—'],
             ...models.map(([k, m]) => [MODEL_LABEL[k] || `Model ${k}`, m.loaded ? 'Dimuat' : m.failure || 'Belum dimuat']),
             ['Kontrak model', ai?.contract || '—'],
+            ['Satuan hasil', ai?.measurement_basis
+              ? `${ai.measurement_basis.basis === 'mass_kg_per_kg' ? 'kg minyak / kg input' : 'liter / kg input'}${ai.measurement_basis.needs_calibration ? ' · belum dikalibrasi' : ' · terkalibrasi'}`
+              : '—'],
+            ['Agregasi health', ai?.health_aggregation === 'calendar_month' ? 'Bulan kalender' : '5 sesi terakhir'],
             ['Status rilis model', ai?.production_ready === false ? 'Benchmark sintetis — belum siap produksi' : ai?.production_ready === true ? 'Siap produksi' : '—'],
             ['Mode AI feeder', ai ? `${String(ai.feeder_mode).toUpperCase()}${ai.auto_locked ? ' · AUTO terkunci' : ''}` : '—'],
           ]}

@@ -3,8 +3,11 @@ import { createReadStream, existsSync } from 'fs';
 import { resolve } from 'path';
 import { allow } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/error.js';
+import { prisma } from '../lib/prisma.js';
 import { getTrainingStatus, runTraining } from '../services/trainingAutomation.js';
 import { assessReadiness, exportDataset } from '../services/trainingDataset.js';
+import { auditedReferenceAt } from '../services/outputReference.js';
+import { createValidation, listValidations, validationSnapshot } from '../services/modelValidation.js';
 
 const router = Router();
 
@@ -54,7 +57,90 @@ router.post(
   })
 );
 
-const DATASET_FILES = new Set(['yield', 'quality', 'feeder', 'monthly_health']);
+// --- Acuan output yang dapat diaudit (laporan, Saran butir 2) ---
+const BASIS = ['mass_kg_per_kg', 'volume_l_per_kg'];
+
+router.get(
+  '/output-reference',
+  asyncHandler(async (req, res) => {
+    const [rows, active] = await Promise.all([
+      prisma.outputReference.findMany({ orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }], take: 50 }),
+      auditedReferenceAt(new Date()),
+    ]);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      basis_options: BASIS,
+      active: active
+        ? { id: active.id, value_per_kg: active.valuePerKg, basis: active.basis, effective_from: active.effectiveFrom, note: active.note, created_by: active.createdBy }
+        : null,
+      rows: rows.map((r) => ({
+        id: r.id,
+        value_per_kg: r.valuePerKg,
+        basis: r.basis,
+        effective_from: r.effectiveFrom,
+        note: r.note,
+        created_by: r.createdBy,
+        created_at: r.createdAt,
+      })),
+    });
+  })
+);
+
+router.post(
+  '/output-reference',
+  asyncHandler(async (req, res) => {
+    const value = Number(req.body?.value_per_kg);
+    const basis = String(req.body?.basis || '').toLowerCase();
+    const effectiveFrom = req.body?.effective_from ? new Date(req.body.effective_from) : new Date();
+    const note = String(req.body?.note || '').trim();
+
+    if (!Number.isFinite(value) || value <= 0 || value > 10) {
+      return res.status(400).json({ message: 'Acuan harus angka lebih dari 0 dan wajar (maksimum 10 per kg).' });
+    }
+    if (!BASIS.includes(basis)) {
+      return res.status(400).json({ message: `Basis harus salah satu dari: ${BASIS.join(', ')}.` });
+    }
+    if (Number.isNaN(effectiveFrom.getTime())) {
+      return res.status(400).json({ message: 'Tanggal berlaku tidak valid.' });
+    }
+    if (note.length < 10) {
+      return res.status(400).json({ message: 'Catatan dasar penetapan acuan wajib diisi (minimal 10 karakter).' });
+    }
+
+    const row = await prisma.outputReference.create({
+      data: {
+        valuePerKg: value,
+        basis,
+        effectiveFrom,
+        note: note.slice(0, 1000),
+        createdBy: req.user?.username || null,
+      },
+    });
+    res.status(201).json({ id: row.id, value_per_kg: row.valuePerKg, basis: row.basis, effective_from: row.effectiveFrom });
+  })
+);
+
+// --- Validasi lapangan & commissioning keselamatan (laporan, Saran butir 4) ---
+router.get(
+  '/validation',
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ snapshot: validationSnapshot(), rows: await listValidations({ contract: req.query.contract || null }) });
+  })
+);
+
+router.post(
+  '/validation',
+  asyncHandler(async (req, res) => {
+    try {
+      res.status(201).json(await createValidation(req.body, req.user?.username || null));
+    } catch (e) {
+      res.status(e.status === 400 ? 400 : 500).json({ message: e.message });
+    }
+  })
+);
+
+const DATASET_FILES = new Set(['yield', 'quality', 'feeder', 'monthly_health', 'monthly_health_calendar']);
 
 // GET /api/training/dataset/:jenis.csv?dir=... → unduh berkas dataset yang sudah diekspor
 router.get(

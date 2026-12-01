@@ -106,7 +106,7 @@ test('run diblokir saat data belum cukup, dataset tetap diekspor dan tercatat', 
   const meta = JSON.parse(readFileSync(resolve(dir, 'dataset_meta.json'), 'utf8'));
   assert.equal(meta.source, 'AMOR_PRODUCTION_DB');
   assert.deepEqual(meta.contract_features.feeder, dataset.FEATURES.feeder);
-  for (const kind of ['yield', 'quality', 'feeder', 'monthly_health']) {
+  for (const kind of ['yield', 'quality', 'feeder', 'monthly_health', 'monthly_health_calendar']) {
     assert.ok(existsSync(resolve(dir, `${kind}.csv`)), `${kind}.csv harus ikut diekspor`);
   }
 

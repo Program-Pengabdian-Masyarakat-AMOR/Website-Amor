@@ -29,6 +29,10 @@ const waktu = (iso) => (iso ? `${formatTanggal(iso)} · ${formatJam(iso)}` : '�
 export default function Training() {
   const { toast, toastProps } = useToast();
   const [status, setStatus] = useState(null);
+  const [acuan, setAcuan] = useState(null);
+  const [validasi, setValidasi] = useState(null);
+  const [formAcuan, setFormAcuan] = useState({ value_per_kg: '', basis: 'mass_kg_per_kg', effective_from: '', note: '' });
+  const [formValidasi, setFormValidasi] = useState({ scope: 'field', validated_by: '', notes: '' });
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null); // 'run' | 'dataset'
@@ -36,8 +40,16 @@ export default function Training() {
 
   const muat = useCallback(async () => {
     try {
-      const res = await api.get('/training/status');
-      if (aktif.current) { setStatus(res); setError(null); }
+      const [res, ref, val] = await Promise.all([
+        api.get('/training/status'),
+        api.get('/training/output-reference'),
+        api.get('/training/validation'),
+      ]);
+      if (!aktif.current) return;
+      setStatus(res);
+      setAcuan(ref);
+      setValidasi(val);
+      setError(null);
     } catch (e) {
       if (aktif.current) setError(e);
     } finally {
@@ -72,6 +84,39 @@ export default function Training() {
       await muat();
     } catch (e) {
       toast(e.message || 'Gagal mengekspor dataset.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function simpanAcuan() {
+    setBusy('acuan');
+    try {
+      await api.post('/training/output-reference', {
+        value_per_kg: Number(String(formAcuan.value_per_kg).replace(',', '.')),
+        basis: formAcuan.basis,
+        effective_from: formAcuan.effective_from || undefined,
+        note: formAcuan.note,
+      });
+      toast('Acuan output tersimpan.');
+      setFormAcuan({ value_per_kg: '', basis: 'mass_kg_per_kg', effective_from: '', note: '' });
+      await muat();
+    } catch (e) {
+      toast(e.message || 'Gagal menyimpan acuan.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function simpanValidasi(approved) {
+    setBusy('validasi');
+    try {
+      await api.post('/training/validation', { ...formValidasi, approved, contract: status?.active_contract });
+      toast(approved ? 'Persetujuan validasi dicatat.' : 'Catatan validasi dicatat.');
+      setFormValidasi({ scope: 'field', validated_by: '', notes: '' });
+      await muat();
+    } catch (e) {
+      toast(e.message || 'Gagal menyimpan catatan validasi.');
     } finally {
       setBusy(null);
     }
@@ -232,6 +277,170 @@ export default function Training() {
                 {status.trainer.note}
               </p>
             )}
+          </Reveal>
+
+          {/* Acuan output yang dapat diaudit */}
+          <Reveal delay={65} className="card mb-5">
+            <div className="card-hd flex-wrap gap-2">
+              <div>
+                <h3 className="text-[16px] font-semibold">Acuan output minyak</h3>
+                <div className="text-[13px] text-tinta-60">
+                  Dipakai menilai performa tiap sesi. Acuan yang ditetapkan di sini mengalahkan perkiraan model.
+                </div>
+              </div>
+              {acuan?.active ? (
+                <span className="badge b-normal"><span className="pip" />Sudah ditetapkan</span>
+              ) : (
+                <span className="badge b-warning"><span className="pip" />Masih memakai model</span>
+              )}
+            </div>
+
+            <div className="px-[22px] py-4">
+              {acuan?.active ? (
+                <p className="text-[13.5px] text-tinta-60 mb-4">
+                  Berlaku sekarang: <b className="text-tinta tnum">{formatAngka(acuan.active.value_per_kg, { maximumFractionDigits: 4 })}</b>
+                  {' '}per kg input ({acuan.active.basis === 'mass_kg_per_kg' ? 'kg minyak' : 'liter'}),
+                  sejak {formatTanggal(acuan.active.effective_from)}
+                  {acuan.active.created_by ? ` · dicatat ${acuan.active.created_by}` : ''}.
+                </p>
+              ) : (
+                <p className="text-[13.5px] text-warning-teks mb-4">
+                  Belum ada acuan yang ditetapkan tim, sehingga penilaian performa masih memakai perkiraan model.
+                </p>
+              )}
+
+              <div className="grid grid-cols-[150px_180px_180px] gap-3 mb-3 max-[860px]:grid-cols-1">
+                <label className="flex flex-col gap-[6px] text-[13px] font-semibold">
+                  Nilai per kg input
+                  <input
+                    className="form-input tnum"
+                    inputMode="decimal"
+                    placeholder="mis. 0,55"
+                    value={formAcuan.value_per_kg}
+                    onChange={(e) => setFormAcuan({ ...formAcuan, value_per_kg: e.target.value })}
+                  />
+                </label>
+                <label className="flex flex-col gap-[6px] text-[13px] font-semibold">
+                  Satuan
+                  <select className="form-select" value={formAcuan.basis} onChange={(e) => setFormAcuan({ ...formAcuan, basis: e.target.value })}>
+                    <option value="mass_kg_per_kg">kg minyak per kg input</option>
+                    <option value="volume_l_per_kg">liter per kg input</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-[6px] text-[13px] font-semibold">
+                  Berlaku sejak
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={formAcuan.effective_from}
+                    onChange={(e) => setFormAcuan({ ...formAcuan, effective_from: e.target.value })}
+                  />
+                </label>
+              </div>
+              <label className="flex flex-col gap-[6px] text-[13px] font-semibold mb-3">
+                Dasar penetapan (wajib, untuk audit)
+                <textarea
+                  rows={2}
+                  className="form-input"
+                  placeholder="mis. rata-rata 20 sesi sehat Oktober 2026, disetujui rapat tim 1 Nov"
+                  value={formAcuan.note}
+                  onChange={(e) => setFormAcuan({ ...formAcuan, note: e.target.value })}
+                />
+              </label>
+              <button onClick={simpanAcuan} disabled={busy !== null} className="btn btn-primary px-4 py-[9px] text-[14px] disabled:opacity-60">
+                {busy === 'acuan' ? 'Menyimpan…' : 'Tetapkan acuan'}
+              </button>
+
+              {acuan?.rows?.length > 1 && (
+                <div className="mt-4 text-[12.5px] text-tinta-60">
+                  Riwayat: {acuan.rows.length} acuan tercatat. Sesi memakai acuan yang berlaku pada waktunya,
+                  jadi penetapan baru tidak mengubah penilaian sesi lampau.
+                </div>
+              )}
+            </div>
+          </Reveal>
+
+          {/* Validasi lapangan & commissioning keselamatan */}
+          <Reveal delay={70} className="card mb-5">
+            <div className="card-hd flex-wrap gap-2">
+              <div>
+                <h3 className="text-[16px] font-semibold">Validasi model</h3>
+                <div className="text-[13px] text-tinta-60">
+                  Syarat sebelum keluaran model dipakai rutin, dan sebelum mode AUTO feeder boleh dibuka.
+                </div>
+              </div>
+              {validasi?.snapshot?.complete ? (
+                <span className="badge b-normal"><span className="pip" />Lengkap</span>
+              ) : (
+                <span className="badge b-warning"><span className="pip" />Belum lengkap</span>
+              )}
+            </div>
+
+            <div className="px-[22px] py-4">
+              <div className="flex flex-col gap-2 mb-4">
+                {(validasi?.snapshot?.required_scopes || ['field', 'safety']).map((scope) => {
+                  const ok = validasi?.snapshot?.approved?.includes(scope);
+                  return (
+                    <div key={scope} className="flex items-center justify-between gap-3 px-4 py-[11px] rounded-md border border-border bg-permukaan">
+                      <span className="text-[13.5px]">
+                        <b className="font-semibold">{scope === 'field' ? 'Validasi lapangan' : 'Commissioning keselamatan'}</b>
+                        <br />
+                        <span className="text-tinta-60 text-[12.5px]">
+                          {scope === 'field'
+                            ? 'Keluaran model sudah dibandingkan dengan hasil mesin nyata.'
+                            : 'Interlock dan prosedur keselamatan sudah diperiksa di lapangan.'}
+                        </span>
+                      </span>
+                      <span className={`badge ${ok ? 'b-normal' : 'b-warning'}`}>
+                        <span className="pip" />
+                        {ok ? 'Disetujui' : 'Belum'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-[200px_1fr] gap-3 mb-3 max-[860px]:grid-cols-1">
+                <label className="flex flex-col gap-[6px] text-[13px] font-semibold">
+                  Lingkup
+                  <select className="form-select" value={formValidasi.scope} onChange={(e) => setFormValidasi({ ...formValidasi, scope: e.target.value })}>
+                    <option value="field">Validasi lapangan</option>
+                    <option value="safety">Commissioning keselamatan</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-[6px] text-[13px] font-semibold">
+                  Penanggung jawab
+                  <input
+                    className="form-input"
+                    placeholder="Nama lengkap"
+                    value={formValidasi.validated_by}
+                    onChange={(e) => setFormValidasi({ ...formValidasi, validated_by: e.target.value })}
+                  />
+                </label>
+              </div>
+              <label className="flex flex-col gap-[6px] text-[13px] font-semibold mb-3">
+                Catatan bukti validasi (wajib bila menyetujui)
+                <textarea
+                  rows={2}
+                  className="form-input"
+                  placeholder="Apa yang diuji, kapan, dan hasilnya"
+                  value={formValidasi.notes}
+                  onChange={(e) => setFormValidasi({ ...formValidasi, notes: e.target.value })}
+                />
+              </label>
+              <div className="flex gap-2 flex-wrap">
+                <button onClick={() => simpanValidasi(false)} disabled={busy !== null} className="btn btn-outline px-4 py-[9px] text-[14px] disabled:opacity-60">
+                  Catat tanpa menyetujui
+                </button>
+                <button onClick={() => simpanValidasi(true)} disabled={busy !== null} className="btn btn-primary px-4 py-[9px] text-[14px] disabled:opacity-60">
+                  {busy === 'validasi' ? 'Menyimpan…' : 'Setujui lingkup ini'}
+                </button>
+              </div>
+              <p className="mt-3 text-[12px] text-tinta-40 leading-[1.5]">
+                Persetujuan dicatat atas nama penanggung jawab beserta waktunya, dan terikat pada kontrak model
+                yang sedang aktif. Mengganti model berarti validasinya perlu diulang.
+              </p>
+            </div>
           </Reveal>
 
           {/* Riwayat run */}

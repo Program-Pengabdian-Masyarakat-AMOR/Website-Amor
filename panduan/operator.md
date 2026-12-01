@@ -6,7 +6,7 @@ perintah ke mesin.
 
 Cara masuk ada di [README.md](README.md). Pilih peran **Operator**.
 
-Menu Operator: **Dashboard · Monitoring & Log · Kontrol**
+Menu Operator: **Dashboard · Monitoring & Log · Kontrol · Riwayat Gangguan**
 
 > ⚠️ **Yang Anda ubah di menu Kontrol langsung dikirim ke mesin di lapangan.** Pastikan ada orang
 > yang mengawasi reaktor sebelum mengubah apa pun.
@@ -103,7 +103,17 @@ Aturan yang ditolak sistem:
 > AI feeder, prediksi yield, dan penilaian health check. Mengubah setpoint berarti mengubah
 > dasar penilaian ketiganya, jadi jangan diubah-ubah di tengah sesi tanpa alasan.
 
-### 4b. Aktuator
+### 4b. Komposisi bahan baku
+
+Isi **persen plastik** pada sampah yang dimasukkan sesi ini, lalu **Simpan**.
+
+- Isi hanya bila alat belum mengirimkannya otomatis. Kalau lencana **Tercatat** sudah muncul,
+  berarti nilainya terpakai.
+- Angka ini dipakai AI sebagai salah satu masukan, **dan** disimpan bersama hasil sesi untuk
+  melatih model berikutnya. Jadi mengisinya membuat AI makin akurat ke depan.
+- Perkiraan kasar lebih baik daripada kosong. Kalau tidak tahu persisnya, isi perkiraan terbaik.
+
+### 4c. Aktuator
 
 Tiga sakelar: **Blower**, **Feeder**, dan **Alarm gas**. **Perubahan langsung diterapkan** —
 tidak ada tombol simpan dan tidak ada konfirmasi.
@@ -114,7 +124,7 @@ tidak ada tombol simpan dan tidak ada konfirmasi.
 - Menggerakkan feeder secara manual akan **menunda AI feeder sementara** (manual override),
   supaya AI tidak langsung menimpa perintah Anda.
 
-### 4c. AI Feeder · ONNX + Lightweight MPC
+### 4d. AI Feeder · ONNX + Lightweight MPC
 
 Tiga mode:
 
@@ -145,12 +155,41 @@ aktif, dan ambang model (0,41).
 
 ---
 
-## 5. Urutan kerja yang disarankan
+## 5. Riwayat Gangguan
+
+Tempat mencatat **setiap kerusakan dan perawatan** mesin. Ini bukan formalitas: catatan inilah yang
+dipakai melatih penilaian kesehatan mesin oleh AI. Tanpa data ini, AI tidak bisa belajar
+membedakan mesin sehat dan mesin bermasalah.
+
+### Cara mencatat
+
+1. Klik **Catat Gangguan**.
+2. Isi **waktu kejadian** (sedekat mungkin dengan kejadian sebenarnya).
+3. Pilih **bagian yang terganggu**: sensor, pemanas, feeder, kebocoran, listrik, atau lainnya.
+4. Pilih **tingkat**:
+   - **ringan** — tidak mengganggu produksi, cukup dicatat;
+   - **sedang** — produksi terganggu atau perlu tindakan;
+   - **berat** — mesin berhenti atau ada risiko keselamatan.
+5. Isi **lama mesin berhenti** dalam menit (0 bila tidak sampai berhenti).
+6. Isi **keterangan**: apa yang terjadi dan tindakan yang diambil.
+
+> Tingkat **sedang** dan **berat** dihitung sebagai kejadian berisiko saat melatih model, jadi
+> jangan menurunkan tingkat supaya catatan "terlihat bagus" — itu membuat AI belajar dari data yang salah.
+
+Catat **sesegera mungkin** setelah kejadian. Kalau terlambat, tetap catat dengan waktu kejadian
+yang sebenarnya, bukan waktu Anda mengisi.
+
+Hanya admin yang bisa menghapus catatan, untuk memperbaiki salah input.
+
+---
+
+## 6. Urutan kerja yang disarankan
 
 **Sebelum mulai produksi**
 
 1. Buka **Dashboard**, pastikan status mesin dan koneksi normal (titik hijau berdenyut).
-2. Buka **Kontrol**, periksa setpoint pirolisis & tungku sudah sesuai rencana.
+2. Buka **Kontrol**, periksa setpoint pirolisis & tungku sudah sesuai rencana, lalu isi
+   **komposisi bahan baku** bila alat belum mengirimkannya.
 3. Pastikan **Alarm gas aktif**.
 4. Tentukan mode AI feeder (**OBSERVE** untuk pemakaian normal).
 
@@ -163,10 +202,11 @@ aktif, dan ambang model (0,41).
 
 7. Pastikan mesin mengirim status **FINISH** supaya sesi tercatat.
 8. Cek sesi terbaru sudah muncul di **Riwayat sesi produksi**.
+9. Kalau ada gangguan selama sesi, catat di **Riwayat Gangguan**.
 
 ---
 
-## 6. Kalau ada masalah
+## 7. Kalau ada masalah
 
 | Yang terjadi | Langkah |
 |---|---|

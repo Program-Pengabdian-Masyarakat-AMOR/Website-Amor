@@ -5,7 +5,7 @@ import { asyncHandler } from '../middleware/error.js';
 import { predictionDTO } from '../lib/serializers.js';
 import { aiContract, predictQualityScore, predictYieldReference } from '../services/aiEngine.js';
 import { buildQualityHistory } from '../services/qualityHistory.js';
-import { OIL_L_PER_KG, performanceScore } from '../services/outputReference.js';
+import { oilFactor, performanceScore, resolveReference } from '../services/outputReference.js';
 
 const router = Router();
 
@@ -59,9 +59,11 @@ router.get(
 
         if (ref.refLPerKg == null && quality.score == null) continue;
         // Skor performa terukur dibandingkan dengan acuan tersimpan (laporan: 100 x min(1, aktual/acuan)).
-        const refL = ref.expectedOilL ?? row.expectedOilL;
+        // Acuan memakai urutan: tersimpan pada sesi -> audited -> acuan model.
+        const resolved = await resolveReference(log, { ...row, expectedOilL: ref.expectedOilL ?? row.expectedOilL });
+        const refL = resolved.liters;
         const oilKg = Number(log.beratMinyakTotal);
-        const ratio = refL > 0 && Number.isFinite(oilKg) ? (oilKg * OIL_L_PER_KG) / refL : null;
+        const ratio = refL > 0 && Number.isFinite(oilKg) ? (oilKg * oilFactor()) / refL : null;
         const data = {
           yieldRefLPerKg: ref.refLPerKg,
           expectedOilL: ref.expectedOilL,

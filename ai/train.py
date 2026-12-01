@@ -37,6 +37,20 @@ MODELS = {
     "feeder": ("feeder_policy_v21.onnx", "classification", 30),
     "monthly_health": ("monthly_health.onnx", "classification", 12),
 }
+
+# Satuan keluaran per model. Dataset dari backend memakai basis MASSA untuk yield
+# (kg minyak per kg input), sama dengan yang diukur timbangan AMOR, sehingga rasio
+# hasil/acuan bebas satuan dan tidak perlu kalibrasi densitas.
+OUTPUT_UNITS = {
+    "yield": "kg_oil_per_kg_input (healthy baseline, mass basis)",
+    "quality": "predicted production performance score 0-100",
+    "feeder": "operator-verified feed recommendation probability",
+    "monthly_health": "machine fault risk probability",
+}
+
+# Monthly Health: varian agregasi bulan kalender (diminta laporan) lebih diutamakan
+# bila datanya cukup; bila belum, dipakai varian jendela lima sesi.
+HEALTH_VARIANTS = [("monthly_health_calendar", "calendar_month"), ("monthly_health", "session_window")]
 SPLIT_TRAIN, SPLIT_VAL = 0.70, 0.85
 FEEDER_MIN_POSITIVE_PRECISION = 0.45  # sesuai manifest v2.1
 TARGET_OPSET = 13
@@ -109,14 +123,15 @@ def export_onnx(model, n_features: int, path: Path) -> None:
     path.write_bytes(onx.SerializeToString())
 
 
-def train_one(kind: str, dataset_dir: Path, out_dir: Path, meta: dict) -> dict:
+def train_one(kind: str, dataset_dir: Path, out_dir: Path, meta: dict, source: str | None = None) -> dict:
+    """`source` memungkinkan satu model dilatih dari berkas dataset varian lain."""
     file_name, task, minimum = MODELS[kind]
-    csv = dataset_dir / f"{kind}.csv"
+    csv = dataset_dir / f"{source or kind}.csv"
     if not csv.exists():
         return {"skipped": True, "reason": f"{csv.name} tidak ada"}
 
-    features = meta["contract_features"][kind]
-    target = meta["targets"][kind]
+    features = meta["contract_features"][source or kind]
+    target = meta["targets"][source or kind]
     df = pd.read_csv(csv)
     df = df.dropna(subset=[target])
     if len(df) < minimum:
@@ -173,7 +188,9 @@ def train_one(kind: str, dataset_dir: Path, out_dir: Path, meta: dict) -> dict:
         "onnx_verified": False,
         "production_ready": False,
         "retrained": True,
-        "label_definition": meta["label_definitions"][kind],
+        "output_unit": OUTPUT_UNITS[kind],
+        "dataset_file": (source or kind) + ".csv",
+        "label_definition": meta["label_definitions"][source or kind],
     }
     if threshold is not None:
         entry["decision_threshold"] = threshold
@@ -204,10 +221,25 @@ def main() -> int:
 
     current = Path(args.current) if args.current else None
     models, trained, skipped = {}, [], []
+    health_aggregation = "session_window"
 
     for kind in MODELS:
         try:
-            entry = train_one(kind, dataset_dir, out_dir, meta)
+            if kind == "monthly_health":
+                # Coba varian bulan kalender dulu, lalu jendela sesi.
+                entry = {"skipped": True, "reason": "belum dicoba"}
+                for source, aggregation in HEALTH_VARIANTS:
+                    if source not in meta["contract_features"]:
+                        continue
+                    attempt = train_one(kind, dataset_dir, out_dir, meta, source=source)
+                    if not attempt.get("skipped"):
+                        attempt["aggregation"] = aggregation
+                        health_aggregation = aggregation
+                        entry = attempt
+                        break
+                    entry = attempt
+            else:
+                entry = train_one(kind, dataset_dir, out_dir, meta)
         except Exception as e:  # noqa: BLE001 — kegagalan satu model tidak menggagalkan audit
             entry = {"skipped": True, "reason": f"gagal dilatih: {e}"}
 
@@ -241,6 +273,8 @@ def main() -> int:
     now = datetime.now(timezone.utc).isoformat()
     manifest = {
         "schema_version": 2,
+        # Agregasi fitur Monthly Health yang dipakai saat pelatihan; backend mengikuti ini.
+        "health_aggregation": health_aggregation,
         # Kontrak FITUR identik dengan v2 (divalidasi backend); penanda sumber data berbeda.
         "contract": f"AMOR-AI-v2-realdata-{datetime.now(timezone.utc):%Y%m%d}",
         "feature_contract_compatible_with": "AMOR-AI-v2-breaking-quality-target-and-features",

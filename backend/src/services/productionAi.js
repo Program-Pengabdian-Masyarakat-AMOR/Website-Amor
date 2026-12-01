@@ -1,7 +1,7 @@
 import { prisma } from '../lib/prisma.js';
 import { aiContract, predictQualityScore, predictYieldReference } from './aiEngine.js';
 import { buildQualityHistory } from './qualityHistory.js';
-import { OIL_L_PER_KG, performanceScore } from './outputReference.js';
+import { auditedReferenceAt, oilFactor, performanceScore } from './outputReference.js';
 import { hitungAlert, statusDariAlert, DEFAULT_SETPOINTS } from '../lib/thresholds.js';
 import { evaluateMonthlyHealth, currentMonthKey } from './monthlyHealth.js';
 
@@ -26,6 +26,7 @@ export async function upsertPrediction({
   expectedOilL = null,
   qualityScore = null,
   historyBefore = null,
+  sessionAt = null,
 } = {}) {
   const pBand = validBand(pyroBand, DEFAULT_SETPOINTS.pirolisis);
   const fBand = validBand(furnaceBand, DEFAULT_SETPOINTS.tungku);
@@ -66,9 +67,19 @@ export async function upsertPrediction({
     if (engine === 'live') engine = q.engine;
   }
 
-  // Skor performa TERUKUR dari acuan yang baru saja disimpan (laporan: 100 x min(1, aktual/acuan)).
+  // Acuan yang DITETAPKAN tim mengalahkan acuan model (laporan, Saran butir 2).
+  const audited = await auditedReferenceAt(sessionAt || new Date());
+  const inputKgNum = Number(inputKg) || 0;
+  let referenceOilL = oilL;
+  let referenceSource = oilL == null ? null : 'model';
+  if (audited && inputKgNum > 0) {
+    referenceOilL = Number(audited.valuePerKg) * inputKgNum;
+    referenceSource = 'audited';
+  }
+
+  // Skor performa TERUKUR terhadap acuan yang dipakai (laporan: 100 x min(1, aktual/acuan)).
   const oilKg = Number(outputKg);
-  const ratio = oilL > 0 && Number.isFinite(oilKg) ? (oilKg * OIL_L_PER_KG) / oilL : null;
+  const ratio = referenceOilL > 0 && Number.isFinite(oilKg) ? (oilKg * oilFactor()) / referenceOilL : null;
 
   const existing = await prisma.prediction.findFirst({ where: { sessionId }, orderBy: { id: 'desc' } });
   const data = {
@@ -80,6 +91,13 @@ export async function upsertPrediction({
     actualPerformanceScore: performanceScore(ratio),
     aiContract: aiContract(),
   };
+  // Acuan yang dipakai ikut disimpan pada sesi agar dapat diaudit ulang.
+  if (referenceOilL != null) {
+    await prisma.productionLog.updateMany({
+      where: { sessionId },
+      data: { referenceOilL: Number(referenceOilL.toFixed(3)), referenceSource },
+    });
+  }
   const row = existing
     ? await prisma.prediction.update({ where: { id: existing.id }, data })
     : await prisma.prediction.create({ data: { sessionId, ...data } });

@@ -96,32 +96,48 @@ skala yang sudah dipakai kontrak v1 oleh model yang sama, jadi dipertahankan aga
 | `pyro/furnace_trend_norm` | tren °C/menit ÷ 5 (pirolisis) dan ÷ 10 (tungku) | regresi linear 60 detik terakhir |
 | `pyro/furnace_headroom_low_norm` | `(suhu − batas bawah pita) ÷ ½ lebar pita` | laporan menyebut "batas operasi/SOP"; di sini memakai pita setpoint operator |
 
-### 3c. Celah data yang masih terbuka
+### 3c. Status tiap celah data
 
-1. **`waste_ratio`.** Laporan menyebut sumbernya **catatan komposisi bahan baku oleh operator**.
-   AMOR belum punya kolom itu, jadi backend sudah siap menerimanya (node Firebase
-   `monitoring/komposisi_bahan`, `komposisi_plastik`, atau `waste_ratio`, nilai 0–1 atau 0–100%)
-   dan memakai **proksi** sisa bahan baku ÷ total masuk bila kosong. Sumber yang dipakai dilaporkan
-   di `context.waste_ratio_source` (`composition` atau `proxy-sisa-bahan`).
-2. **Satuan minyak.** Database menyimpan minyak dalam **kilogram**, acuan model dalam **liter**.
-   Jembatannya satu konstanta: `AI_OIL_L_PER_KG` (bawaan **1,0**).
-   **Temuan saat pemasangan:** dengan nilai bawaan itu, rasio sesi yang ada keluar di atas 1
-   (mis. 9,7 kg terhadap acuan 8,46 L → 1,15). Model Quality dilatih pada label `min(1, rasio)`,
-   sehingga rasio > 1 berada di luar rentang data latihnya dan skor **prediksi** menjadi mendatar
-   (sekitar 54 poin untuk semua sesi). Karena itu:
-   - **skor terukur** (`actualPerformanceScore`) yang ditampilkan sebagai pembanding — dihitung
-     langsung dari rumus laporan dan tidak terpengaruh masalah ini;
-   - **skor prediksi** baru layak dipakai setelah konstanta dikalibrasi dan model dilatih ulang
-     pada data nyata.
-3. **`pyro_trend_norm` dan `waste_ratio` per sesi produksi** tidak tersimpan di `ProductionLog`,
-   sehingga dataset pelatihan mengisinya 0 untuk model Yield. Perlu ditambahkan bila model Yield
-   akan dilatih ulang dengan fitur lengkap.
-4. **Label Monthly Health** butuh riwayat gangguan/perawatan mesin (laporan Saran butir 1) yang
-   belum dicatat sistem.
-5. **Berkas acuan parity** `backend_adapter/integration-example.cjs` dan
-   `examples/python_js_parity_fixture.json` tidak ikut terkirim, sehingga kesetaraan hasil Node
-   terhadap sklearn belum dapat dibuktikan ulang di sini (laporan menyebut Quality 81,9330 pada
-   fixture tersebut).
+| Celah | Status | Keterangan |
+|---|---|---|
+| `waste_ratio` dari komposisi operator | **Tersedia** | Dibaca dari node Firebase `monitoring/komposisi_bahan` (juga `komposisi_plastik`/`waste_ratio`, 0–1 atau 0–100%), atau diisi operator di halaman **Kontrol → Komposisi bahan baku**. Nilainya ikut disimpan di `ProductionLog.komposisiBahan` dan asalnya dilaporkan di `context.waste_ratio_source`. |
+| `pyro_trend_norm` per sesi | **Tersedia** | Rata-rata tren selama sesi disimpan di `ProductionLog.pyroTrendCPerMin`. |
+| Satuan minyak (kg vs liter) | **Terselesaikan secara struktural** | Lihat di bawah. |
+| Acuan output yang dapat diaudit | **Tersedia** | Tabel `OutputReference`, diisi admin di **Training Model → Acuan output minyak**. |
+| Label Monthly Health | **Tersedia** | Tabel `MachineFault`, diisi dari halaman **Riwayat Gangguan**. |
+| Berkas parity pemilik model | **Masih kurang** | `backend_adapter/integration-example.cjs` dan `examples/python_js_parity_fixture.json` tidak ikut terkirim, sehingga kesetaraan hasil Node terhadap sklearn belum dapat dibuktikan ulang di sini. Sebagai pengganti sementara, kontrak fitur dan satuan keluaran dikunci oleh `tests/ai-v2.test.mjs`. |
+
+#### Satuan minyak: kenapa tidak lagi butuh kalibrasi densitas
+
+Backend tidak lagi menebak konversi. **Basis pengukuran dibaca dari manifest model**
+(`models.yield.output_unit`) lewat `measurementBasis()`:
+
+| Basis | Kapan | Faktor |
+|---|---|---|
+| `mass_kg_per_kg` | model dilatih dari data AMOR (`ai/train.py` menulis basis ini) | **1 — eksak**, rasio hasil/acuan bebas satuan |
+| `volume_l_per_kg` | model benchmark sintetis yang terpasang sekarang | `AI_OIL_L_PER_KG`; bila belum diset, 1 dipakai dan ditandai **belum dikalibrasi** |
+
+Karena dataset pelatihan memakai **kg minyak per kg input** — satuan yang benar-benar diukur
+timbangan AMOR — kebutuhan kalibrasi densitas hilang begitu model dilatih ulang dari data nyata.
+Selama model sintetis masih terpasang, Status Sistem menampilkan "belum dikalibrasi" dan skor
+**prediksi** Quality memang masih kasar (sekitar 54 poin mendatar untuk semua sesi, karena rasio
+> 1 berada di luar rentang data latihnya).
+
+**Yang dipakai untuk menilai produksi sekarang adalah skor TERUKUR**
+(`actualPerformanceScore`), dihitung langsung dari rumus laporan terhadap acuan yang dipakai sesi,
+jadi tidak terpengaruh masalah di atas.
+
+#### Urutan sumber acuan output
+
+Rasio hasil/acuan memakai acuan pertama yang tersedia:
+
+1. `ProductionLog.referenceOilL` — acuan yang dipakai & dibekukan saat sesi ditutup (dapat diaudit ulang);
+2. `OutputReference` yang **berlaku pada waktu sesi** — acuan yang ditetapkan tim;
+3. `Prediction.expectedOilL` — acuan model yang tersimpan;
+4. model yield dihitung ulang — hanya untuk sesi lama.
+
+Penetapan acuan baru **tidak mengubah penilaian sesi lampau**, karena acuan dipilih berdasarkan
+tanggal berlaku dan dibekukan per sesi.
 
 ---
 
@@ -131,10 +147,17 @@ Laporan menyatakan keluaran model feeder "menjadi dasar pemeriksaan operator dan
 untuk mengendalikan aktuator feeder secara otomatis**", dan "sistem tidak memiliki mekanisme
 pemberian perintah aktuator secara langsung".
 
-Karena itu mode **AUTO dikunci**: tombolnya tetap tampil di halaman Kontrol, tetapi permintaan
-mengaktifkannya ditolak dengan **HTTP 423**. Membukanya butuh keputusan sadar tim setelah validasi
-lapangan, lewat `AI_FEEDER_ALLOW_AUTO=true`. Bila `AI_FEEDER_MODE=auto` diset di `.env`, backend
-otomatis menurunkannya ke `observe` dan mencatat peringatan.
+Karena itu mode **AUTO dikunci dua lapis**, dan permintaan mengaktifkannya ditolak dengan
+**HTTP 423** selama salah satu belum terpenuhi:
+
+1. **Izin operasional** — `AI_FEEDER_ALLOW_AUTO=true`, keputusan sadar tim.
+2. **Bukti validasi tercatat** — kontrak model aktif punya persetujuan `field` **dan** `safety`
+   di tabel `ModelValidation` (diisi di **Training Model → Validasi model**). Persetujuan terikat
+   pada kontrak model, sehingga mengganti model berarti validasinya perlu diulang, dan dapat
+   dicabut dengan mencatat persetujuan baru berstatus tidak disetujui.
+
+`AI_FEEDER_MODE=auto` di `.env` **tidak pernah** langsung mengaktifkan AUTO: backend selalu mulai
+dari `observe` dan mencatat peringatan.
 
 ### Empat tingkat rekomendasi
 
@@ -168,13 +191,21 @@ Interlock keselamatan, hard cutoff suhu, cooldown, dan manual override **tetap d
 
 ## 5. Monthly Health
 
-Fitur dan ambang model tidak berubah, tetapi **cara menghitung fiturnya diperbaiki**: ringkasan
-diambil dari **lima sesi terakhir** (sesuai distribusi pelatihan), bukan rata-rata satu bulan
-kalender. Agregasi bulanan tetap dilaporkan ke pengguna, dan respons API memuat `feature_window`
-berisi jumlah sesi, rata-rata rasio, CV, critical rate, serta asal acuan tiap sesi.
+Cara menghitung fitur **mengikuti cara model dilatih**, dibaca dari manifest
+(`health_aggregation`):
 
+| Nilai | Fitur dihitung dari | Kapan dipakai |
+|---|---|---|
+| `session_window` (bawaan) | lima sesi terakhir | model benchmark sintetis yang terpasang sekarang |
+| `calendar_month` | satu bulan kalender penuh | otomatis begitu model dilatih dari dataset `monthly_health_calendar.csv` |
+
+Dataset pelatihan mengekspor **kedua** varian, dan `ai/train.py` mengutamakan varian bulan
+kalender (yang diminta laporan, Saran butir 3) begitu datanya cukup — lalu menuliskan
+`health_aggregation` di manifest sehingga inferensi ikut berubah tanpa perubahan kode.
+
+Agregasi bulanan tetap dilaporkan ke pengguna, dan respons API memuat `feature_window` berisi
+agregasi yang dipakai, jumlah sesi, rata-rata rasio, CV, critical rate, serta asal acuan tiap sesi.
 Bila model tidak tersedia, status bulanan menjadi `unknown`, bukan `normal`.
-Agregasi bulan kalender yang sesungguhnya adalah pekerjaan lanjutan (laporan Saran butir 3).
 
 ---
 
@@ -183,10 +214,14 @@ Agregasi bulan kalender yang sesungguhnya adalah pekerjaan lanjutan (laporan Sar
 | Variabel | Bawaan | Guna |
 |---|---|---|
 | `AI_MODEL_DIR` | `backend/models` | lokasi berkas ONNX + manifest |
-| `AI_OIL_L_PER_KG` | `1.0` | konversi kg minyak → liter untuk `output_ratio` (**kalibrasi!**) |
+| `AI_OIL_L_PER_KG` | *(tidak diset)* | konversi kg minyak → liter, **hanya** dipakai bila manifest model memakai basis volume |
 | `AI_DECLINE_RATIO_THRESHOLD` | `0.85` | ambang "di bawah acuan" untuk decline streak |
 | `AI_FEEDER_THRESHOLD` | manifest (0,41) | override ambang feeder secara sadar |
-| `AI_FEEDER_ALLOW_AUTO` | *(tidak diset)* | `true` membuka mode AUTO setelah validasi lapangan |
+| `AI_FEEDER_ALLOW_AUTO` | *(tidak diset)* | `true` memberi izin operasional AUTO; **tetap perlu** persetujuan validasi tercatat |
+| `AI_DECLINE_RATIO_THRESHOLD` | `0.85` | ambang decline streak |
+| `AI_HEALTH_LABEL_SEVERITIES` | `sedang,berat` | tingkat gangguan yang dihitung sebagai kejadian berisiko |
+| `AI_HEALTH_FAULT_LOOKAHEAD_DAYS` | `14` | rentang hari setelah jendela riwayat yang dicek saat melabeli |
+| `AI_HEALTH_MIN_FAULTS` | `5` | jumlah gangguan berisiko minimum sebelum label dianggap layak |
 | `AI_FEEDER_REVIEW_MARGIN` | `0.08` | jarak di bawah ambang yang masih berstatus REVIEW |
 | `AI_FEEDER_TELEMETRY_FRESH_MS` | `30000` | umur telemetri maksimum agar rekomendasi dianggap memakai data terkini |
 

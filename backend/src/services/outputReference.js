@@ -3,36 +3,44 @@ import {
   DEFAULT_AI_BANDS,
   QUALITY_HISTORY_SCALE,
   QUALITY_HISTORY_WINDOW,
+  measurementBasis,
   predictYieldReference,
 } from './aiEngine.js';
 
-// Rasio output sesi = volume minyak aktual ÷ volume acuan sesi itu.
-// Laporan menyebut acuan sebagai "referensi yang TERSIMPAN" dan menyarankan
-// "referensi output minyak yang dapat diaudit", jadi nilai yang dipakai adalah
-// Prediction.expectedOilL milik sesi tersebut. Model yield hanya dipakai sebagai
-// cadangan untuk sesi lama yang belum punya acuan tersimpan.
+// Rasio output sesi = minyak aktual ÷ volume acuan sesi itu.
 //
-// Dipakai bersama oleh fitur riwayat Quality dan fitur Monthly Health.
+// Urutan sumber acuan (laporan, Saran butir 2 "acuan yang dapat diaudit"):
+//   1. ProductionLog.referenceOilL      — acuan yang dipakai & disimpan saat sesi ditutup
+//   2. OutputReference yang berlaku     — acuan yang DITETAPKAN tim, berlaku sejak tanggal tertentu
+//   3. Prediction.expectedOilL          — acuan model yang tersimpan
+//   4. model yield dihitung ulang       — cadangan terakhir untuk sesi lama
+//
+// Satuan: lihat measurementBasis(). Model hasil latih dari data AMOR memakai basis massa
+// (kg minyak per kg input), sehingga rasio bebas satuan dan tidak perlu kalibrasi densitas.
 
-// Jendela riwayat lima sesi dan skala 20 batch didefinisikan di aiEngine agar satu sumber.
 export const HISTORY_WINDOW = QUALITY_HISTORY_WINDOW;
 export const HISTORY_SCALE = QUALITY_HISTORY_SCALE;
-// Ambang "di bawah acuan" untuk decline streak. Laporan: 0,85 sebagai contoh awal
-// yang masih perlu dikonfirmasi, bukan batas diagnosis.
+// Ambang "di bawah acuan" untuk decline streak. Laporan: 0,85 sebagai contoh awal.
 export const DECLINE_RATIO_THRESHOLD = Math.min(
   1,
   Math.max(0.1, Number(process.env.AI_DECLINE_RATIO_THRESHOLD) || 0.85)
 );
-// Database menyimpan minyak dalam kilogram, acuan model dalam liter.
-// WAJIB dikalibrasi dengan pengukuran nyata; 1,0 = 1 kg dianggap 1 liter.
+
+/** Faktor konversi kg minyak → satuan acuan model, mengikuti basis pengukuran manifest. */
+export const oilFactor = () => measurementBasis().factor;
+
+/** Dipertahankan untuk kompatibilitas pemanggil lama; nilainya mengikuti basis manifest. */
 export const OIL_L_PER_KG = Math.max(0.1, Number(process.env.AI_OIL_L_PER_KG) || 1);
 
-export const OUTPUT_REFERENCE_CONSTANTS = {
+export const outputReferenceConstants = () => ({
   window: HISTORY_WINDOW,
   history_scale: HISTORY_SCALE,
   decline_ratio_threshold: DECLINE_RATIO_THRESHOLD,
-  oil_l_per_kg: OIL_L_PER_KG,
-};
+  oil_l_per_kg: oilFactor(),
+  measurement_basis: measurementBasis(),
+});
+
+export const OUTPUT_REFERENCE_CONSTANTS = outputReferenceConstants();
 
 function bandOf(low, high, fallback) {
   const b = Number(low);
@@ -40,29 +48,59 @@ function bandOf(low, high, fallback) {
   return Number.isFinite(b) && Number.isFinite(a) && a > b ? { bawah: b, atas: a } : { ...fallback };
 }
 
-/** Volume acuan sesi (liter). Prioritas: acuan tersimpan, lalu hitung ulang model yield. */
-async function referenceLiters(log, stored) {
+/** Acuan yang ditetapkan tim dan berlaku pada waktu tertentu (null bila belum ada). */
+export async function auditedReferenceAt(when = new Date()) {
+  const row = await prisma.outputReference.findFirst({
+    where: { effectiveFrom: { lte: when instanceof Date ? when : new Date(when) } },
+    orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }],
+  });
+  return row || null;
+}
+
+/**
+ * Volume acuan satu sesi (dalam satuan basis model) beserta asalnya.
+ * `audited` berarti memakai acuan yang ditetapkan tim — inilah yang dikejar laporan.
+ */
+export async function resolveReference(log, stored = null, audited = undefined) {
+  const inputKg = Number(log?.beratSampahTotal) || 0;
+
+  // 1. Acuan yang sudah disimpan pada sesi.
+  const savedSession = Number(log?.referenceOilL);
+  if (Number.isFinite(savedSession) && savedSession > 0) {
+    return { liters: savedSession, source: log.referenceSource || 'stored-session' };
+  }
+
+  // 2. Acuan yang ditetapkan tim dan berlaku saat sesi berjalan.
+  const ref = audited === undefined ? await auditedReferenceAt(log?.createdAt || new Date()) : audited;
+  if (ref && inputKg > 0) {
+    return { liters: Number(ref.valuePerKg) * inputKg, source: 'audited' };
+  }
+
+  // 3. Acuan model yang tersimpan di baris prediksi.
   const savedL = Number(stored?.expectedOilL);
   if (Number.isFinite(savedL) && savedL > 0) return { liters: savedL, source: 'stored' };
 
   const savedRef = Number(stored?.yieldRefLPerKg);
-  const inputKg = Number(log.beratSampahTotal) || 0;
   if (Number.isFinite(savedRef) && savedRef > 0 && inputKg > 0) {
     return { liters: savedRef * inputKg, source: 'stored-ref' };
   }
   if (inputKg <= 0) return { liters: null, source: null };
 
-  const ref = await predictYieldReference({
+  // 4. Cadangan terakhir: hitung ulang model yield untuk sesi lama.
+  const model = await predictYieldReference({
     inputKg,
     wasteKg: 0, // sesi sudah selesai: bahan baku dianggap habis terproses
+    wasteRatio: log?.komposisiBahan,
     pyroC: log.suhuPirolisisFiltered ?? log.suhuPirolisisAvg,
     furnaceC: log.suhuTungkuFiltered ?? log.suhuTungkuAvg,
     pyroBand: bandOf(log.pirolisisSetpointBawah, log.pirolisisSetpointAtas, DEFAULT_AI_BANDS.pirolisis),
     furnaceBand: bandOf(log.tungkuSetpointBawah, log.tungkuSetpointAtas, DEFAULT_AI_BANDS.tungku),
     elapsedMs: log.waktuProsesDetik, // kolom menyimpan milidetik
-    pyroTrendCPerMin: 0, // tren per sesi tidak disimpan
+    pyroTrendCPerMin: log?.pyroTrendCPerMin ?? 0,
   });
-  return ref.expectedOilL > 0 ? { liters: ref.expectedOilL, source: 'model' } : { liters: null, source: null };
+  return model.expectedOilL > 0
+    ? { liters: model.expectedOilL, source: 'model' }
+    : { liters: null, source: null };
 }
 
 /** Skor performa terukur sesuai laporan: 100 x min(1, aktual/acuan). */
@@ -101,12 +139,13 @@ export async function loadSessionsWithRatio({
     orderBy: { id: 'asc' },
   });
   const storedBy = new Map(stored.map((p) => [p.sessionId, p]));
+  const factor = oilFactor();
 
   const sessions = [];
   for (const log of logs) {
-    const { liters, source } = await referenceLiters(log, storedBy.get(log.sessionId));
+    const { liters, source } = await resolveReference(log, storedBy.get(log.sessionId));
     const oilKg = Number(log.beratMinyakTotal) || 0;
-    const ratio = liters && liters > 0 ? (oilKg * OIL_L_PER_KG) / liters : null;
+    const ratio = liters && liters > 0 ? (oilKg * factor) / liters : null;
     sessions.push({
       log,
       sessionId: log.sessionId,

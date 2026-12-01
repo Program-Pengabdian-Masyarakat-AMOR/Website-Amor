@@ -38,6 +38,11 @@ export const productionDTO = (p) => ({
   tungku_setpoint: p.tungkuSetpointBawah != null && p.tungkuSetpointAtas != null
     ? { bawah: p.tungkuSetpointBawah, atas: p.tungkuSetpointAtas }
     : null,
+  // Sumber fitur waste_ratio & pyro_trend_norm, serta acuan yang dipakai sesi ini.
+  komposisi_bahan: p.komposisiBahan ?? null,
+  pyro_trend_c_per_min: p.pyroTrendCPerMin ?? null,
+  reference_oil_l: p.referenceOilL ?? null,
+  reference_source: p.referenceSource ?? null,
   created_at: p.createdAt,
 });
 

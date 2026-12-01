@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { allow } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/error.js';
-import { getControl, setSetpoint, setKontrol } from '../services/firebaseBridge.js';
+import { getControl, setKomposisi, setKontrol, setSetpoint } from '../services/firebaseBridge.js';
 
 const router = Router();
 
@@ -49,6 +49,21 @@ router.put(
   asyncHandler(async (req, res) => {
     const { blower, feeder, alarm } = req.body || {};
     res.json(await setKontrol({ blower, feeder, alarm }));
+  })
+);
+
+// PUT /api/control/komposisi — catatan komposisi bahan baku sesi berjalan.
+// Sumber fitur waste_ratio sesuai laporan; disimpan ke sesi saat produksi ditutup.
+router.put(
+  '/komposisi',
+  allow('operator'),
+  asyncHandler(async (req, res) => {
+    const nilai = req.body?.nilai;
+    try {
+      res.json(setKomposisi(nilai === null || nilai === '' ? null : nilai));
+    } catch (e) {
+      res.status(e.status === 400 ? 400 : 500).json({ message: e.message });
+    }
   })
 );
 

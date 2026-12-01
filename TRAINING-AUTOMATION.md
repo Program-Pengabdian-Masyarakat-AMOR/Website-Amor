@@ -35,13 +35,28 @@ sebagai pemanasan riwayat dan tidak menjadi sampel, seperti pada laporan.
 
 | Model | Label dari data nyata |
 |---|---|
-| `yield` | Minyak aktual per kg input (L/kg) pada **sesi sehat saja** (health normal, tanpa gas, suhu di dalam pita). Definisi sementara sampai tim menetapkan acuan output yang dapat diaudit (Saran butir 2). |
-| `quality` | Skor performa terukur `100 × min(1, minyak aktual ÷ acuan tersimpan)`. |
+| `yield` | **kg minyak per kg input** pada sesi sehat saja (health normal, tanpa gas, suhu di dalam pita). Basis massa = satuan yang diukur timbangan, sehingga tidak bergantung pada kalibrasi densitas. |
+| `quality` | Skor performa terukur `100 × min(1, minyak aktual ÷ acuan yang dipakai sesi)`, memakai acuan yang ditetapkan tim bila ada. |
 | `feeder` | **Keputusan operator terverifikasi** dari log feeder (`source = manual`): ON = 1, OFF = 0. Baris AI/interlock tidak dipakai (Saran butir 5). |
-| `monthly_health` | **Belum tersedia** — butuh riwayat gangguan/perawatan mesin (Saran butir 1). Dataset hanya memuat fitur; kolom label dikosongkan. |
+| `monthly_health` | Ada gangguan mesin **sedang/berat** dalam 14 hari setelah jendela riwayat (1) atau tidak (0), dari tabel `MachineFault`. Pelabelan hanya melihat **ke depan** dari akhir jendela sehingga tidak membocorkan informasi ke fitur. |
+| `monthly_health_calendar` | Sama, tetapi fiturnya diagregasi per **bulan kalender** penuh — varian yang diminta laporan (Saran butir 3). |
 
 Label yang belum bisa diaudit **tidak ditebak**. Barisnya tetap diekspor tanpa label dan dilaporkan
-sebagai celah data di halaman admin.
+sebagai celah data di halaman admin. Pelabelan Monthly Health baru aktif setelah ada minimal
+`AI_HEALTH_MIN_FAULTS` (bawaan 5) kejadian berisiko tercatat, supaya labelnya tidak semuanya 0.
+
+### Data yang kini tercatat sistem
+
+Agar label dan fitur lengkap, hal-hal berikut sudah punya tempat penyimpanan dan antarmukanya:
+
+| Data | Tabel/kolom | Diisi dari |
+|---|---|---|
+| Komposisi bahan baku per sesi | `ProductionLog.komposisiBahan` | node Firebase `monitoring/komposisi_bahan`, atau **Kontrol → Komposisi bahan baku** (operator) |
+| Tren suhu pirolisis per sesi | `ProductionLog.pyroTrendCPerMin` | dihitung backend sepanjang sesi |
+| Acuan output yang dipakai sesi | `ProductionLog.referenceOilL` + `referenceSource` | dibekukan saat sesi ditutup |
+| Acuan output yang ditetapkan tim | `OutputReference` | **Training Model → Acuan output minyak** (admin) |
+| Riwayat gangguan/perawatan mesin | `MachineFault` | **Riwayat Gangguan** (operator mencatat, admin meninjau) |
+| Validasi lapangan & keselamatan | `ModelValidation` | **Training Model → Validasi model** (admin) |
 
 ### Snapshot konteks log feeder
 
@@ -162,17 +177,24 @@ Folder `backend/.training/` dan `backend/models-backup/` tidak ikut repo.
 
 ---
 
-## 8. Yang masih perlu dilengkapi tim
+## 8. Status butir Saran pada laporan
 
-Dari **Saran** pada laporan, yang belum bisa diotomatiskan karena datanya belum ada:
+| Saran | Status | Di mana |
+|---|---|---|
+| 1. Mengumpulkan data sesi secara terstruktur, termasuk komposisi bahan baku dan riwayat gangguan | **Selesai** | kolom sesi baru + halaman Kontrol & Riwayat Gangguan |
+| 2. Menetapkan acuan output yang dapat diaudit | **Selesai** | tabel `OutputReference` + Training Model → Acuan output |
+| 3. Evaluasi ulang, retraining pada data berlabel, dan agregasi kesehatan bulan sebenarnya | **Selesai (otomatis)** | training automation + dataset `monthly_health_calendar` + `health_aggregation` di manifest |
+| 4. Validasi lapangan & commissioning keselamatan sebelum dipakai rutin | **Selesai sebagai gerbang** | tabel `ModelValidation`; AUTO ditolak 423 sampai `field` + `safety` disetujui |
+| 5. Feeder dari label keputusan operator, SOP tercatat, evaluasi macro-F2 kronologis, tanpa koneksi langsung ke aktuator | **Selesai** | snapshot log feeder, `ai/train.py` (macro-F2 kronologis), AUTO terkunci |
 
-1. **Komposisi bahan baku per sesi** — mengisi `waste_ratio` sesuai definisi laporan. Backend sudah
-   siap menerimanya dari node Firebase `monitoring/komposisi_bahan`.
-2. **Riwayat gangguan/perawatan mesin** — label Monthly Health.
-3. **Acuan output yang dapat diaudit** — menggantikan definisi sementara label Yield.
-4. **Kalibrasi `AI_OIL_L_PER_KG`** — selama 1 kg masih dianggap 1 liter, rasio output melewati 1 dan
-   skor prediksi Quality berada di luar rentang data latih (lihat [AI-V2-KONTRAK.md](AI-V2-KONTRAK.md)).
-5. **Tren suhu & waste ratio per sesi produksi** — agar fitur Yield lengkap saat dilatih ulang.
+### Yang tetap pekerjaan manusia
 
-Selama hal-hal itu belum ada, sistem tetap berjalan: dataset diekspor, celah dilaporkan di halaman
+- **Mengisi datanya.** Sistem menyediakan tempat dan antarmukanya; angka produksi, gangguan, dan
+  acuan tetap harus dicatat tim seiring mesin berjalan.
+- **Menyetujui validasi lapangan dan commissioning keselamatan**, dengan bukti yang dicatat.
+- **Memutuskan membuka AUTO** (`AI_FEEDER_ALLOW_AUTO=true`) setelah validasi lengkap.
+- **Meminta berkas parity** `backend_adapter/` + `examples/python_js_parity_fixture.json` dari
+  pemilik model, agar kesetaraan hasil Node terhadap sklearn dapat dibuktikan ulang.
+
+Selama data belum cukup, sistem tetap berjalan: dataset diekspor, celah dilaporkan di halaman
 admin, dan pelatihan ditahan dengan alasan yang jelas.

@@ -122,7 +122,10 @@ test('mode AUTO terkunci selama model belum divalidasi di mesin', async () => {
 
   const status = feeder.getFeederAutomationStatus();
   assert.equal(status.auto_locked, true);
-  assert.match(status.auto_lock_reason, /decision support|validasi/i);
+  // Dua tahap: izin operasional (env) lalu bukti validasi lapangan + keselamatan.
+  assert.match(status.auto_lock_reason, /AI_FEEDER_ALLOW_AUTO|validasi/i);
+  assert.equal(status.auto_allowed_by_env, false);
+  assert.deepEqual(status.model_validation.missing, ['field', 'safety']);
   assert.equal(status.threshold, 0.41);
   assert.notEqual(status.mode, 'auto');
 

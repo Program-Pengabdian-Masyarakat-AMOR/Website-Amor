@@ -21,20 +21,22 @@ export const ROLE_META = {
 
 export const ROLES = Object.keys(ROLE_META);
 
-// Menu per role. `to` relatif ke /dashboard; path yang sama boleh muncul di lebih dari
-// satu role hanya bila memang halaman bersama (saat ini tidak ada — tiap role punya section sendiri).
+// Menu per role. `to` relatif ke /dashboard. Riwayat Gangguan sengaja dibagi antara admin
+// dan operator: operator mencatat dari lapangan, admin meninjau dan membersihkan salah catat.
 export const NAV = {
   admin: [
     { to: '/dashboard', label: 'Status Sistem', icon: 'dashboard', end: true },
     { to: '/dashboard/health', label: 'Health Check', icon: 'health' },
     { to: '/dashboard/rekap', label: 'Data & Rekap', icon: 'rekap' },
     { to: '/dashboard/training', label: 'Training Model', icon: 'training' },
+    { to: '/dashboard/gangguan', label: 'Riwayat Gangguan', icon: 'gangguan' },
     { to: '/dashboard/members', label: 'Anggota', icon: 'members' },
   ],
   operator: [
     { to: '/dashboard', label: 'Dashboard', icon: 'dashboard', end: true },
     { to: '/dashboard/monitoring', label: 'Monitoring & Log', icon: 'monitoring' },
     { to: '/dashboard/kontrol', label: 'Kontrol', icon: 'kontrol' },
+    { to: '/dashboard/gangguan', label: 'Riwayat Gangguan', icon: 'gangguan' },
   ],
   management: [
     { to: '/dashboard', label: 'Dashboard Penjualan', icon: 'dashboard', end: true },

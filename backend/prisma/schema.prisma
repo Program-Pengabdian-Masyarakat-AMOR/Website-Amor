@@ -52,6 +52,13 @@ model ProductionLog {
   pirolisisSetpointAtas  Float?
   tungkuSetpointBawah    Float?
   tungkuSetpointAtas     Float?
+  // Sumber waste_ratio sesuai laporan: catatan komposisi bahan baku (0..1).
+  komposisiBahan         Float?
+  // Rata-rata tren suhu pirolisis selama sesi (°C/menit), sumber pyro_trend_norm.
+  pyroTrendCPerMin       Float?
+  // Acuan output yang dipakai sesi ini + asalnya (audited | model), agar dapat diaudit.
+  referenceOilL          Float?
+  referenceSource        String?
   createdAt              DateTime @default(now())
 }
 
@@ -138,4 +145,49 @@ model SystemConnectionLog {
   createdAt DateTime @default(now())
 
   @@index([component, id])
+}
+
+// Acuan output minyak yang DITETAPKAN & DAPAT DIAUDIT (laporan, Saran butir 2).
+// Berlaku sejak effectiveFrom; sesi memakai acuan yang berlaku pada waktunya.
+model OutputReference {
+  id            Int      @id @default(autoincrement())
+  // Hasil per kg massa input. Satuan mengikuti basis pengukuran di bawah.
+  valuePerKg    Float
+  basis         String   // mass_kg_per_kg | volume_l_per_kg
+  effectiveFrom DateTime
+  note          String?
+  createdBy     String?
+  createdAt     DateTime @default(now())
+
+  @@index([effectiveFrom])
+}
+
+// Riwayat gangguan/perawatan mesin (laporan, Saran butir 1) — label Monthly Health.
+model MachineFault {
+  id              Int      @id @default(autoincrement())
+  occurredAt      DateTime
+  category        String   // sensor | pemanas | feeder | kebocoran | listrik | lainnya
+  severity        String   // ringan | sedang | berat
+  downtimeMinutes Int      @default(0)
+  description     String
+  sessionId       String?
+  recordedBy      String?
+  createdAt       DateTime @default(now())
+
+  @@index([occurredAt])
+}
+
+// Catatan validasi lapangan & commissioning keselamatan (laporan, Saran butir 4).
+// Mode AUTO hanya boleh dibuka bila kontrak model aktif punya persetujuan di sini.
+model ModelValidation {
+  id          Int      @id @default(autoincrement())
+  contract    String   // kontrak model yang divalidasi
+  scope       String   // field | safety
+  approved    Boolean  @default(false)
+  validatedBy String
+  validatedAt DateTime @default(now())
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  @@index([contract])
 }

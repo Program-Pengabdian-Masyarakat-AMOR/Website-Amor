@@ -37,6 +37,9 @@ export default function Kontrol() {
   const [alarm, setAlarm] = useState(true);
   const [switching, setSwitching] = useState(null);
   const [aiFeeder, setAiFeeder] = useState(null);
+  const [komposisi, setKomposisi] = useState('');
+  const [komposisiAktif, setKomposisiAktif] = useState(null);
+  const [savingKomposisi, setSavingKomposisi] = useState(false);
   const [switchingAi, setSwitchingAi] = useState(false);
   const [autoDialog, setAutoDialog] = useState(false);
 
@@ -47,6 +50,8 @@ export default function Kontrol() {
     setFeeder(Boolean(data.feeder));
     setAlarm(data.alarm !== false); // default aktif
     setAiFeeder(data.ai_feeder || null);
+    setKomposisiAktif(data.komposisi_bahan ?? null);
+    setKomposisi(data.komposisi_bahan == null ? '' : String(Math.round(data.komposisi_bahan * 100)));
   }, [data]);
 
   useEffect(() => {
@@ -105,6 +110,26 @@ export default function Kontrol() {
       toast('Gagal mengirim setpoint. Coba lagi.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Komposisi bahan baku: sumber fitur waste_ratio menurut laporan.
+  async function simpanKomposisi(hapus = false) {
+    const angka = Number(komposisi);
+    if (!hapus && (!Number.isFinite(angka) || angka < 0 || angka > 100)) {
+      toast('Komposisi harus angka 0–100 persen.');
+      return;
+    }
+    setSavingKomposisi(true);
+    try {
+      const res = await api.put('/control/komposisi', { nilai: hapus ? null : angka });
+      setKomposisiAktif(res.komposisi_bahan ?? null);
+      if (hapus) setKomposisi('');
+      toast(hapus ? 'Catatan komposisi dihapus.' : 'Komposisi bahan baku dicatat.');
+    } catch (e) {
+      toast(e?.message || 'Gagal menyimpan komposisi.');
+    } finally {
+      setSavingKomposisi(false);
     }
   }
 
@@ -205,6 +230,48 @@ export default function Kontrol() {
                   <button onClick={simpanSetpoint} disabled={saving} className="btn btn-primary px-5 py-[11px] text-[14.5px] disabled:opacity-70">
                     {saving ? 'Mengirim…' : 'Simpan setpoint'}
                   </button>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* Komposisi bahan baku */}
+            <Reveal delay={40} className="card">
+              <div className="card-hd">
+                <div>
+                  <h3 className="text-[16px] font-semibold">Komposisi bahan baku</h3>
+                  <div className="text-[13px] text-tinta-60">Proporsi plastik pada sampah yang dimasukkan sesi ini</div>
+                </div>
+                {komposisiAktif != null && (
+                  <span className="badge b-normal"><span className="pip" />Tercatat</span>
+                )}
+              </div>
+              <div className="p-[22px] flex flex-col gap-3">
+                <p className="text-[12.5px] text-tinta-60 leading-[1.5]">
+                  Isi bila alat belum mengirimkannya otomatis. Angka ini dipakai AI sebagai salah satu
+                  masukan dan disimpan bersama hasil sesi untuk pelatihan model berikutnya.
+                </p>
+                <div className="flex items-end gap-2 flex-wrap">
+                  <label className="flex flex-col gap-[6px] text-[13px] font-semibold">
+                    Persen plastik
+                    <div className="relative flex items-center">
+                      <input
+                        className="form-input tnum !w-[120px] pr-8"
+                        inputMode="numeric"
+                        placeholder="mis. 85"
+                        value={komposisi}
+                        onChange={(e) => setKomposisi(e.target.value.replace(/[^\d]/g, '').slice(0, 3))}
+                      />
+                      <span className="absolute right-3 text-tinta-40 text-[14px]">%</span>
+                    </div>
+                  </label>
+                  <button onClick={() => simpanKomposisi(false)} disabled={savingKomposisi} className="btn btn-primary px-4 py-[11px] text-[14px] disabled:opacity-60">
+                    {savingKomposisi ? 'Menyimpan…' : 'Simpan'}
+                  </button>
+                  {komposisiAktif != null && (
+                    <button onClick={() => simpanKomposisi(true)} disabled={savingKomposisi} className="btn btn-ghost px-4 py-[11px] text-[14px] disabled:opacity-60">
+                      Hapus catatan
+                    </button>
+                  )}
                 </div>
               </div>
             </Reveal>

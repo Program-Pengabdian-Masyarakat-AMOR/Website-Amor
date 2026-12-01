@@ -152,6 +152,38 @@ export function aiContract() {
   return manifest()?.contract || null;
 }
 
+/**
+ * Basis pengukuran keluaran model Yield, dibaca dari manifest.
+ *
+ * - `mass_kg_per_kg`   : model memberi kg minyak per kg input — sama dengan yang diukur
+ *                        timbangan AMOR, jadi rasio aktual/acuan bebas satuan (faktor 1).
+ * - `volume_l_per_kg`  : model memberi liter per kg input (model benchmark sintetis),
+ *                        sehingga kg minyak perlu dikonversi dengan AI_OIL_L_PER_KG.
+ *
+ * Model hasil latih dari data AMOR memakai basis massa, sehingga kebutuhan kalibrasi
+ * densitas hilang dengan sendirinya.
+ */
+export function measurementBasis() {
+  const unit = String(manifest()?.models?.yield?.output_unit || '').toLowerCase();
+  const massBased = /kg_oil_per_kg|kg_per_kg|mass/.test(unit);
+  const envFactor = Number(process.env.AI_OIL_L_PER_KG);
+  const explicit = Number.isFinite(envFactor) && envFactor > 0;
+  return {
+    basis: massBased ? 'mass_kg_per_kg' : 'volume_l_per_kg',
+    output_unit: manifest()?.models?.yield?.output_unit || null,
+    // Faktor konversi kg minyak -> satuan acuan model.
+    factor: massBased ? 1 : (explicit ? envFactor : 1),
+    // Basis massa tidak butuh kalibrasi; basis volume butuh densitas yang diukur.
+    calibrated: massBased || explicit,
+    needs_calibration: !massBased && !explicit,
+    note: massBased
+      ? 'Model memberi kg minyak per kg input; rasio hasil/acuan bebas satuan.'
+      : explicit
+        ? `Konversi kg minyak ke liter memakai AI_OIL_L_PER_KG=${envFactor}.`
+        : 'Model memberi liter per kg input, tetapi AI_OIL_L_PER_KG belum diset — sementara 1 kg dianggap 1 liter.',
+  };
+}
+
 /** Ambang keputusan model klasifikasi: manifest lebih diutamakan daripada bawaan kode. */
 export function decisionThreshold(kind) {
   const spec = MODEL_SPECS[kind];
@@ -477,6 +509,9 @@ export function getAiEngineStatus() {
     schema_version: man?.schema_version || null,
     production_ready: man?.production_ready ?? null,
     source: man?.source || null,
+    measurement_basis: measurementBasis(),
+    // Agregasi fitur Monthly Health mengikuti cara model dilatih.
+    health_aggregation: man?.health_aggregation || man?.models?.monthly_health?.aggregation || 'session_window',
     models: Object.fromEntries(AI_MODEL_KINDS.map((k) => [k, {
       path: modelPath(k),
       file: MODEL_SPECS[k].file,

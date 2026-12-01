@@ -177,6 +177,59 @@ export const handlers = [
   http.post(`${BASE}/training/run`, () =>
     HttpResponse.json({ status: 'blocked', message: 'Data belum cukup untuk melatih model (mock).', promoted: false })
   ),
+  http.get(`${BASE}/training/output-reference`, () =>
+    HttpResponse.json({
+      basis_options: ['mass_kg_per_kg', 'volume_l_per_kg'],
+      active: null,
+      rows: [],
+    })
+  ),
+  http.post(`${BASE}/training/output-reference`, async ({ request }) => {
+    const b = await request.json();
+    if (!(Number(b.value_per_kg) > 0)) return HttpResponse.json({ message: 'Acuan harus lebih dari 0.' }, { status: 400 });
+    if (String(b.note || '').trim().length < 10) return HttpResponse.json({ message: 'Catatan dasar penetapan wajib diisi.' }, { status: 400 });
+    return HttpResponse.json({ id: 1, value_per_kg: Number(b.value_per_kg), basis: b.basis }, { status: 201 });
+  }),
+  http.get(`${BASE}/training/validation`, () =>
+    HttpResponse.json({
+      snapshot: { contract: 'AMOR-AI-v2-breaking-quality-target-and-features', approved: [], missing: ['field', 'safety'], complete: false, required_scopes: ['field', 'safety'], checked_at: new Date().toISOString() },
+      rows: [],
+    })
+  ),
+  http.post(`${BASE}/training/validation`, async ({ request }) => {
+    const b = await request.json();
+    if (String(b.validated_by || '').trim().length < 3) return HttpResponse.json({ message: 'Nama penanggung jawab wajib diisi.' }, { status: 400 });
+    if (b.approved === true && String(b.notes || '').trim().length < 10) {
+      return HttpResponse.json({ message: 'Persetujuan wajib disertai catatan bukti validasi.' }, { status: 400 });
+    }
+    return HttpResponse.json({ id: 1, scope: b.scope, approved: b.approved === true }, { status: 201 });
+  }),
+
+  // GET/POST/DELETE /api/faults (admin + operator)
+  http.get(`${BASE}/faults`, () =>
+    HttpResponse.json({
+      categories: ['sensor', 'pemanas', 'feeder', 'kebocoran', 'listrik', 'lainnya'],
+      severities: ['ringan', 'sedang', 'berat'],
+      rows: [
+        { id: 2, occurred_at: '2026-11-28T03:20:00.000Z', category: 'feeder', severity: 'sedang', downtime_minutes: 35, description: 'Feeder tersangkut plastik keras, dibersihkan manual.', session_id: null, recorded_by: 'operator_rw04', created_at: '2026-11-28T03:40:00.000Z' },
+        { id: 1, occurred_at: '2026-11-20T06:10:00.000Z', category: 'sensor', severity: 'ringan', downtime_minutes: 0, description: 'Pembacaan suhu tungku sempat melompat, kabel dikencangkan.', session_id: null, recorded_by: 'operator_rw04', created_at: '2026-11-20T06:25:00.000Z' },
+      ],
+    })
+  ),
+  http.post(`${BASE}/faults`, async ({ request }) => {
+    const b = await request.json();
+    if (String(b.description || '').trim().length < 5) return HttpResponse.json({ message: 'Keterangan minimal 5 karakter.' }, { status: 400 });
+    return HttpResponse.json({ id: 3, ...b, recorded_by: 'mock' }, { status: 201 });
+  }),
+  http.delete(`${BASE}/faults/:id`, ({ params }) => HttpResponse.json({ id: Number(params.id), deleted: true })),
+
+  http.put(`${BASE}/control/komposisi`, async ({ request }) => {
+    const b = await request.json();
+    const nilai = b.nilai == null ? null : Number(b.nilai) / (Number(b.nilai) > 1 ? 100 : 1);
+    control.komposisi_bahan = nilai;
+    return HttpResponse.json({ ...control });
+  }),
+
   http.post(`${BASE}/training/dataset`, () =>
     HttpResponse.json({ dir: 'backend/.training/dataset-mock', meta: { files: {} } })
   ),

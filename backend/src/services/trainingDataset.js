@@ -7,8 +7,10 @@ import {
   QUALITY_HISTORY_WINDOW,
   bandCenter,
   bandQuality,
+  measurementBasis,
 } from './aiEngine.js';
-import { DECLINE_RATIO_THRESHOLD, OIL_L_PER_KG, performanceScore } from './outputReference.js';
+import { DECLINE_RATIO_THRESHOLD, oilFactor, performanceScore, resolveReference } from './outputReference.js';
+import { allFaultsForLabeling, faultLabel, labelingReady } from './machineFaults.js';
 
 // Pembangun dataset pelatihan dari data produksi NYATA.
 //
@@ -34,14 +36,20 @@ export function minRows() {
     quality: pick('TRAINING_MIN_ROWS_QUALITY', 300, 1),
     feeder: pick('TRAINING_MIN_ROWS_FEEDER', 200, 1),
     monthly_health: pick('TRAINING_MIN_ROWS_HEALTH', 60, 1),
+    monthly_health_calendar: pick('TRAINING_MIN_ROWS_HEALTH_CALENDAR', 24, 1),
   };
 }
+
+// Model Monthly Health punya dua varian agregasi; keduanya memakai enam fitur yang sama.
+export const HEALTH_AGGREGATIONS = ['session_window', 'calendar_month'];
 
 export const FEATURES = {
   yield: ['input_mass_norm', 'pyro_temp_norm', 'furnace_temp_norm', 'pyro_setpoint_quality', 'furnace_setpoint_quality', 'pyro_target_center_norm', 'furnace_target_center_norm', 'progress', 'waste_ratio', 'pyro_trend_norm'],
   quality: ['input_mass_norm', 'pyro_temp_norm', 'furnace_temp_norm', 'pyro_setpoint_quality', 'furnace_setpoint_quality', 'last_output_ratio', 'rolling_output_ratio', 'rolling_output_cv', 'decline_streak_norm', 'history_count_norm'],
   feeder: ['pyro_error_band_norm', 'pyro_headroom_low_norm', 'furnace_error_band_norm', 'furnace_headroom_low_norm', 'waste_ratio', 'pyro_trend_norm', 'furnace_trend_norm', 'gas_flag', 'running_flag'],
   monthly_health: ['pyro_quality', 'furnace_quality', 'yield_quality', 'yield_cv', 'critical_rate', 'session_count_norm'],
+  // Varian agregasi bulan kalender memakai enam fitur yang sama (laporan, Saran butir 3).
+  monthly_health_calendar: ['pyro_quality', 'furnace_quality', 'yield_quality', 'yield_cv', 'critical_rate', 'session_count_norm'],
 };
 
 export const TARGETS = {
@@ -49,15 +57,26 @@ export const TARGETS = {
   quality: 'performance_score',
   feeder: 'feeder_label',
   monthly_health: 'health_label',
+  monthly_health_calendar: 'health_label',
 };
 
 // Definisi label untuk data nyata; ditulis ke metadata dataset agar dapat diaudit.
-export const LABEL_DEFINITIONS = {
-  yield: 'Minyak aktual per kg input (L/kg) pada sesi SEHAT saja (health normal, tanpa gas, suhu di dalam pita). Definisi sementara sampai tim menetapkan acuan output yang dapat diaudit (laporan, Saran butir 2).',
-  quality: `Skor performa terukur 100 x min(1, minyak aktual / acuan tersimpan), memakai AI_OIL_L_PER_KG=${OIL_L_PER_KG}.`,
-  feeder: 'Keputusan operator terverifikasi dari log feeder (source = manual): ON = 1, OFF = 0. Baris AI/interlock tidak dipakai sebagai label.',
-  monthly_health: 'BELUM TERSEDIA: butuh riwayat gangguan/perawatan mesin (laporan, Saran butir 1). Dataset hanya memuat fitur; kolom label dikosongkan.',
-};
+export function labelDefinitions() {
+  const basis = oilFactor();
+  return {
+    yield: 'Minyak aktual per kg massa input pada sesi SEHAT saja (health normal, tanpa gas, suhu di dalam pita). '
+      + 'Memakai basis massa (kg minyak per kg input) sehingga tidak bergantung pada kalibrasi densitas.',
+    quality: `Skor performa terukur 100 x min(1, minyak aktual / acuan yang dipakai sesi). Faktor satuan aktif: ${basis}.`,
+    feeder: 'Keputusan operator terverifikasi dari log feeder (source = manual): ON = 1, OFF = 0. Baris AI/interlock tidak dipakai sebagai label.',
+    monthly_health: 'Ada gangguan mesin berisiko dalam rentang hari setelah jendela riwayat (1) atau tidak (0), '
+      + 'dari riwayat gangguan yang dicatat operator/admin.',
+    monthly_health_calendar: 'Sama seperti monthly_health, tetapi fiturnya diagregasi per BULAN KALENDER '
+      + 'penuh — varian yang diminta laporan untuk menggantikan pendekatan jendela lima sesi.',
+  };
+}
+
+// Dipertahankan agar pemanggil lama tetap jalan.
+export const LABEL_DEFINITIONS = labelDefinitions();
 
 function bandOf(low, high, fallback) {
   const b = Number(low);
@@ -96,24 +115,29 @@ function isHealthySession(log, health, pBand, fBand) {
  * Mengembalikan baris per model + ringkasan kesiapan, tanpa menulis berkas.
  */
 export async function buildTrainingFrames() {
-  const [logs, healthRows, predictions, movements] = await Promise.all([
+  const [logs, healthRows, predictions, movements, faults] = await Promise.all([
     prisma.productionLog.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     prisma.healthStatus.findMany(),
     prisma.prediction.findMany({ orderBy: { id: 'asc' } }),
     prisma.feederMovement.findMany({ where: { source: 'manual' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
+    allFaultsForLabeling(),
   ]);
 
   const healthBy = new Map(healthRows.map((h) => [h.sessionId, h]));
   const predBy = new Map(predictions.map((p) => [p.sessionId, p]));
+  const factor = oilFactor();
+  const faultStatus = labelingReady(faults);
 
-  // --- rasio output per sesi, memakai acuan TERSIMPAN (dapat diaudit).
-  const ratioOf = (log) => {
-    const stored = predBy.get(log.sessionId);
-    const refL = Number(stored?.expectedOilL);
+  // --- rasio output per sesi; acuan mengikuti urutan audited -> tersimpan -> model.
+  const ratioCache = new Map();
+  const refCache = new Map();
+  for (const log of logs) {
+    const { liters, source } = await resolveReference(log, predBy.get(log.sessionId));
     const oilKg = finite(log.beratMinyakTotal);
-    if (!Number.isFinite(refL) || refL <= 0) return null;
-    return (oilKg * OIL_L_PER_KG) / refL;
-  };
+    refCache.set(log.sessionId, { liters, source });
+    ratioCache.set(log.sessionId, liters && liters > 0 ? (oilKg * factor) / liters : null);
+  }
+  const ratioOf = (log) => ratioCache.get(log.sessionId) ?? null;
 
   const yieldRows = [];
   const qualityRows = [];
@@ -139,10 +163,12 @@ export async function buildTrainingFrames() {
           clamp((bandCenter(pBand) - 400) / 100, -1.5, 1.5),
           clamp((bandCenter(fBand) - 800) / 200, -1.5, 1.5),
           clamp(finite(log.waktuProsesDetik) / 60000 / 90, 0.05, 1.5),
-          0, // waste_ratio: sesi selesai; komposisi per sesi belum dicatat (celah data)
-          0, // pyro_trend_norm: tren per sesi belum disimpan (celah data)
+          // waste_ratio & pyro_trend_norm kini dari catatan sesi bila tersedia.
+          clamp(finite(log.komposisiBahan), 0, 1),
+          clamp(finite(log.pyroTrendCPerMin) / 5, -2, 2),
         ],
-        target: Number(((oilKg * OIL_L_PER_KG) / inputKg).toFixed(6)),
+        // Basis massa: kg minyak per kg input, sama dengan yang diukur timbangan.
+        target: Number((oilKg / inputKg).toFixed(6)),
       });
     }
 
@@ -171,7 +197,7 @@ export async function buildTrainingFrames() {
         });
       }
 
-      // --- Monthly health: fitur dari jendela lima sesi; label belum tersedia.
+      // --- Monthly health (jendela sesi): label dari riwayat gangguan mesin.
       const hw = logs.slice(Math.max(0, i - QUALITY_HISTORY_WINDOW), i);
       const hwRatios = hw.map(ratioOf).filter((r) => r != null && Number.isFinite(r));
       if (hw.length) {
@@ -198,7 +224,8 @@ export async function buildTrainingFrames() {
             clamp(hw.length ? crit / hw.length : 0, 0, 1),
             clamp(hw.length / QUALITY_HISTORY_WINDOW, 0, 1),
           ],
-          target: null, // butuh riwayat gangguan mesin
+          // Label hanya melihat KE DEPAN dari akhir jendela, jadi tidak membocorkan fitur.
+          target: faultStatus.ready ? faultLabel(faults, hw.at(-1).createdAt) : null,
         });
       }
     }
@@ -237,16 +264,84 @@ export async function buildTrainingFrames() {
     });
   }
 
+  // --- Monthly health (bulan kalender): laporan Saran butir 3.
+  const monthlyRows = [];
+  const byMonth = new Map();
+  for (const log of logs) {
+    const key = `${log.createdAt.getUTCFullYear()}-${String(log.createdAt.getUTCMonth() + 1).padStart(2, '0')}`;
+    if (!byMonth.has(key)) byMonth.set(key, []);
+    byMonth.get(key).push(log);
+  }
+  for (const [month, monthLogs] of [...byMonth.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    let wp = 0; let wf = 0; let wt = 0; let crit = 0;
+    const ratios = [];
+    for (const log of monthLogs) {
+      const mp = bandOf(log.pirolisisSetpointBawah, log.pirolisisSetpointAtas, DEFAULT_AI_BANDS.pirolisis);
+      const mf = bandOf(log.tungkuSetpointBawah, log.tungkuSetpointAtas, DEFAULT_AI_BANDS.tungku);
+      const w = Math.max(1, finite(log.beratSampahTotal));
+      wp += bandQuality(finite(tempOf(log, 'pyro')), mp, DEFAULT_AI_BANDS.pirolisis) * w;
+      wf += bandQuality(finite(tempOf(log, 'furnace')), mf, DEFAULT_AI_BANDS.tungku) * w;
+      wt += w;
+      if (healthBy.get(log.sessionId)?.status === 'critical') crit += 1;
+      const r = ratioOf(log);
+      if (r != null && Number.isFinite(r)) ratios.push(r);
+    }
+    const mean = ratios.length ? ratios.reduce((a, r) => a + r, 0) / ratios.length : 0;
+    const variance = ratios.length ? ratios.reduce((a, r) => a + (r - mean) ** 2, 0) / ratios.length : 0;
+    const monthEnd = monthLogs.at(-1).createdAt;
+    monthlyRows.push({
+      session_id: `MONTH-${month}`,
+      created_at: monthEnd.toISOString(),
+      features: [
+        clamp(wt ? wp / wt : 0, 0, 1),
+        clamp(wt ? wf / wt : 0, 0, 1),
+        clamp(mean, 0, 1.2),
+        clamp(mean > 0 ? Math.sqrt(variance) / mean : 0, 0, 1),
+        clamp(monthLogs.length ? crit / monthLogs.length : 0, 0, 1),
+        clamp(monthLogs.length / 20, 0, 1),
+      ],
+      target: faultStatus.ready ? faultLabel(faults, monthEnd) : null,
+    });
+  }
+
+  if (!faultStatus.ready) {
+    gaps.push(`Riwayat gangguan mesin belum cukup untuk melabeli Monthly Health (${faultStatus.risky}/${faultStatus.minimum} kejadian ${faultStatus.label_severities.join('/')}).`);
+  }
+  const tanpaKomposisi = logs.filter((l) => l.komposisiBahan == null).length;
+  if (tanpaKomposisi) {
+    gaps.push(`${tanpaKomposisi} sesi tanpa catatan komposisi bahan baku; waste_ratio sesi tersebut dianggap 0.`);
+  }
+  const auditedCount = [...refCache.values()].filter((r) => r.source === 'audited').length;
+  if (logs.length && auditedCount === 0) {
+    gaps.push('Belum ada acuan output yang ditetapkan tim; rasio output memakai acuan model.');
+  }
+
   if (feederIncomplete) {
     gaps.push(`${feederIncomplete} log feeder manual tanpa snapshot setpoint (data sebelum pembaruan) tidak dapat dipakai sebagai label.`);
   }
   if (!yieldRows.length) gaps.push('Belum ada sesi berstatus sehat untuk label Yield.');
-  if (!qualityRows.length) gaps.push('Belum ada sesi dengan acuan tersimpan + riwayat lima sesi untuk label Quality.');
-  gaps.push('Label Monthly Health belum tersedia: riwayat gangguan/perawatan mesin belum dicatat sistem.');
-  gaps.push('waste_ratio & pyro_trend_norm per sesi produksi belum tercatat (komposisi bahan baku dan tren suhu per sesi).');
+  if (!qualityRows.length) gaps.push('Belum ada sesi dengan acuan + riwayat lima sesi untuk label Quality.');
 
-  const frames = { yield: yieldRows, quality: qualityRows, feeder: feederRows, monthly_health: healthFeatureRows };
-  return { frames, gaps, totals: { sessions: logs.length, manualFeederEvents: movements.length } };
+  const frames = {
+    yield: yieldRows,
+    quality: qualityRows,
+    feeder: feederRows,
+    monthly_health: healthFeatureRows,
+    monthly_health_calendar: monthlyRows,
+  };
+  return {
+    frames,
+    gaps,
+    totals: {
+      sessions: logs.length,
+      manualFeederEvents: movements.length,
+      faults: faultStatus.total,
+      riskyFaults: faultStatus.risky,
+      auditedReferenceSessions: auditedCount,
+      sessionsWithoutComposition: tanpaKomposisi,
+    },
+    faultStatus,
+  };
 }
 
 /** Pembagian kronologis 70/15/15 seperti laporan. */
@@ -272,6 +367,7 @@ function toCsv(featureNames, targetName, rows) {
 export async function assessReadiness() {
   const { frames, gaps, totals } = await buildTrainingFrames();
   const minimum = minRows();
+  const definitions = labelDefinitions();
   const models = Object.fromEntries(Object.entries(frames).map(([k, rows]) => {
     const labeled = rows.filter((r) => r.target != null).length;
     const split = splitChronological(rows.filter((r) => r.target != null));
@@ -281,7 +377,7 @@ export async function assessReadiness() {
       minimum: minimum[k],
       ready: labeled >= minimum[k],
       split: { train: split.train.length, validation: split.validation.length, test: split.test.length },
-      label_definition: LABEL_DEFINITIONS[k],
+      label_definition: definitions[k],
       features: FEATURES[k],
       target: TARGETS[k],
     }];
@@ -315,10 +411,14 @@ export async function exportDataset(outDir) {
     source: 'AMOR_PRODUCTION_DB',
     contract_features: FEATURES,
     targets: TARGETS,
-    label_definitions: LABEL_DEFINITIONS,
+    label_definitions: labelDefinitions(),
     split: SPLIT,
     history_warmup_sessions: QUALITY_HISTORY_WINDOW,
-    constants: { oil_l_per_kg: OIL_L_PER_KG, decline_ratio_threshold: DECLINE_RATIO_THRESHOLD },
+    constants: {
+      oil_factor: oilFactor(),
+      decline_ratio_threshold: DECLINE_RATIO_THRESHOLD,
+      measurement_basis: measurementBasis(),
+    },
     files,
     totals,
     gaps,

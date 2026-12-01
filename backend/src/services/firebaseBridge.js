@@ -33,6 +33,9 @@ let onConnectionChange = () => {};
 let prevStatus = null;
 let monitoring = {};
 let activeSession = null;
+// Komposisi bahan baku yang dicatat operator dari web. Dipakai hanya bila IoT belum
+// mengirimkannya; tidak ditulis ke Firebase agar kontrak perangkat tidak berubah.
+let manualKomposisi = null;
 
 // Status koneksi untuk halaman health check admin.
 const bridgeState = {
@@ -83,7 +86,10 @@ function buildTelemetry() {
     status_gas: Boolean(monitoring.status_gas),
     // waste_ratio versi laporan = catatan komposisi bahan baku operator (0..1).
     // Node Firebase opsional; bila kosong, model memakai proksi sisa bahan baku.
-    komposisi_bahan: ratioOrNull(monitoring.komposisi_bahan ?? monitoring.komposisi_plastik ?? monitoring.waste_ratio),
+    komposisi_bahan: ratioOrNull(monitoring.komposisi_bahan ?? monitoring.komposisi_plastik ?? monitoring.waste_ratio) ?? manualKomposisi,
+    komposisi_sumber: ratioOrNull(monitoring.komposisi_bahan ?? monitoring.komposisi_plastik ?? monitoring.waste_ratio) != null
+      ? 'iot'
+      : (manualKomposisi != null ? 'operator' : null),
     status_sistem: normalizeStatus(monitoring.status_sistem),
     // Field baru bersifat additive; FE lama aman mengabaikannya.
     // Kontrak AI v2: referensi hasil sehat (L/kg), estimasi liter, dan skor performa 0-100.
@@ -154,6 +160,10 @@ function startSession(t) {
     sumFurnaceHigh: 0,
     ewmaPir: null,
     ewmaTun: null,
+    sumPyroTrend: 0,
+    nPyroTrend: 0,
+    sumKomposisi: 0,
+    nKomposisi: 0,
     n: 0,
     gasSeen: false,
     livePrediction: null,
@@ -217,6 +227,16 @@ function updateSessionStats(t) {
   activeSession.ewmaTun = activeSession.ewmaTun == null ? tun : TEMP_EWMA_ALPHA * tun + (1 - TEMP_EWMA_ALPHA) * activeSession.ewmaTun;
   activeSession.n += 1;
   activeSession.gasSeen ||= t.status_gas === true;
+  // Tren suhu & komposisi bahan baku dikumpulkan untuk disimpan sebagai fitur sesi.
+  const trendNow = getCurrentTrends();
+  if (Number.isFinite(Number(trendNow?.pyro_c_per_min))) {
+    activeSession.sumPyroTrend += Number(trendNow.pyro_c_per_min);
+    activeSession.nPyroTrend += 1;
+  }
+  if (Number.isFinite(Number(t.komposisi_bahan))) {
+    activeSession.sumKomposisi += Number(t.komposisi_bahan);
+    activeSession.nKomposisi += 1;
+  }
 
   const now = Date.now();
   if (now - activeSession.lastPredictionAt < LIVE_PREDICTION_INTERVAL_MS) return;
@@ -293,6 +313,10 @@ async function finalizeSession(t) {
     ewmaTun: num(t.suhu_tungku),
     n: 1,
     gasSeen: t.status_gas === true,
+    sumPyroTrend: 0,
+    nPyroTrend: 0,
+    sumKomposisi: 0,
+    nKomposisi: 0,
     livePrediction: null,
     liveQuality: null,
     qualityHistory: null,
@@ -323,10 +347,18 @@ async function finalizeSession(t) {
         return null;
       }));
 
+  const sessionKomposisi = session.nKomposisi
+    ? Number((session.sumKomposisi / session.nKomposisi).toFixed(4))
+    : (Number.isFinite(Number(t.komposisi_bahan)) ? Number(t.komposisi_bahan) : null);
+  const sessionPyroTrend = session.nPyroTrend
+    ? Number((session.sumPyroTrend / session.nPyroTrend).toFixed(3))
+    : null;
+
   const [finalPred, finalQuality] = await Promise.all([
     predictYieldReference({
       inputKg: sampah,
       wasteKg: 0, // sesi selesai: bahan baku dianggap habis terproses
+      wasteRatio: sessionKomposisi,
       pyroC: filteredPir,
       furnaceC: filteredTun,
       pyroBand: bands.pirolisis,
@@ -361,6 +393,9 @@ async function finalizeSession(t) {
       pirolisisSetpointAtas: Number(bands.pirolisis.atas.toFixed(2)),
       tungkuSetpointBawah: Number(bands.tungku.bawah.toFixed(2)),
       tungkuSetpointAtas: Number(bands.tungku.atas.toFixed(2)),
+      // Sumber waste_ratio & pyro_trend_norm untuk pelatihan ulang (laporan, Saran butir 1).
+      komposisiBahan: sessionKomposisi,
+      pyroTrendCPerMin: sessionPyroTrend,
     },
   });
 
@@ -379,6 +414,7 @@ async function finalizeSession(t) {
       expectedOilL: finalPred.expectedOilL,
       qualityScore: finalQuality.score,
       historyBefore,
+      sessionAt: log.createdAt,
     }),
     upsertSessionHealth({
       sessionId: session.sessionId,
@@ -513,7 +549,23 @@ export function getCurrentHealth() {
   return buildHealth(getLatestTelemetry());
 }
 export function getControl() {
-  return { ...control, ai_feeder: getFeederAutomationStatus() };
+  return { ...control, komposisi_bahan: manualKomposisi, ai_feeder: getFeederAutomationStatus() };
+}
+
+/**
+ * Catat komposisi bahan baku sesi berjalan (0..1) dari web.
+ * Nilai null menghapus catatan. Tidak dikirim ke Firebase.
+ */
+export function setKomposisi(value) {
+  if (value === null) {
+    manualKomposisi = null;
+  } else {
+    const n = ratioOrNull(value);
+    if (n == null) throw Object.assign(new Error('Komposisi harus 0–1 atau 0–100%.'), { status: 400 });
+    manualKomposisi = Number(n.toFixed(4));
+  }
+  if (latest) latest = { ...latest, komposisi_bahan: manualKomposisi, komposisi_sumber: manualKomposisi == null ? null : 'operator' };
+  return getControl();
 }
 
 export async function setSetpoint({ pirolisis, tungku }) {

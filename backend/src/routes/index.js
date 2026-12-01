@@ -13,6 +13,7 @@ import system from './system.js';
 import recap from './recap.js';
 import siteContent from './siteContent.js';
 import training from './training.js';
+import faults from './faults.js';
 
 const router = Router();
 
@@ -32,5 +33,6 @@ router.use('/system', system);
 router.use('/recap', recap);
 router.use('/site-content', siteContent);
 router.use('/training', training);
+router.use('/faults', faults);
 
 export default router;

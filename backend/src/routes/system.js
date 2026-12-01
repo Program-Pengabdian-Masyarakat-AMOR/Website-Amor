@@ -73,6 +73,8 @@ function aiSummary() {
     schema_version: engine.schema_version,
     production_ready: engine.production_ready,
     source: engine.source,
+    measurement_basis: engine.measurement_basis,
+    health_aggregation: engine.health_aggregation,
     models: Object.fromEntries(
       Object.entries(engine.models).map(([k, m]) => [k, {
         loaded: m.loaded,
@@ -121,6 +123,12 @@ router.get(
     // menahan kondisi keseluruhan di "warning" terus-menerus.
     if (ai.production_ready === false) {
       issues.push({ level: 'info', text: 'Model AI masih benchmark sintetis (belum divalidasi pada mesin) — baca angkanya sebagai perkiraan.' });
+    }
+    if (ai.measurement_basis?.needs_calibration) {
+      issues.push({ level: 'info', text: 'Satuan hasil minyak belum dikalibrasi (kg dianggap setara liter) — skor performa prediksi masih kasar.' });
+    }
+    if (ai.auto_locked === false) {
+      issues.push({ level: 'warning', text: 'Mode AUTO feeder terbuka — model dapat menggerakkan aktuator.' });
     }
     const overall = issues.some((i) => i.level === 'critical')
       ? 'critical'

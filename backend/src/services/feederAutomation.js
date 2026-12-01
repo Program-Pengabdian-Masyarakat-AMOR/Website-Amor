@@ -1,4 +1,5 @@
 import { bandCenter, decisionThreshold, scoreFeeder } from './aiEngine.js';
+import { requireValidated, validationSnapshot } from './modelValidation.js';
 
 const VALID_MODES = new Set(['off', 'observe', 'auto']);
 
@@ -7,10 +8,23 @@ const VALID_MODES = new Set(['off', 'observe', 'auto']);
 // (lihat laporan BAB III, "Sistem tidak memiliki mekanisme pemberian perintah aktuator
 // secara langsung" dan manifest production_ready: false).
 // AUTO karena itu TERKUNCI, kecuali tim membukanya sadar lewat AI_FEEDER_ALLOW_AUTO=true.
-const autoUnlocked = String(process.env.AI_FEEDER_ALLOW_AUTO || '').toLowerCase() === 'true';
-const AUTO_LOCK_REASON =
-  'Model feeder v2.1 masih berstatus decision support (production_ready: false) dan belum divalidasi pada mesin AMOR. '
-  + 'Buka hanya setelah validasi lapangan dengan menyetel AI_FEEDER_ALLOW_AUTO=true.';
+// AUTO butuh DUA hal: izin operasional (env) dan bukti validasi lapangan + commissioning
+// keselamatan yang tercatat untuk kontrak model aktif (laporan, Saran butir 4).
+const autoAllowedByEnv = String(process.env.AI_FEEDER_ALLOW_AUTO || '').toLowerCase() === 'true';
+const ENV_LOCK_REASON =
+  'Mode AUTO belum diizinkan operasional. Setel AI_FEEDER_ALLOW_AUTO=true hanya setelah tim '
+  + 'memutuskan model boleh menggerakkan aktuator.';
+const VALIDATION_LOCK_REASON =
+  'Validasi lapangan dan commissioning keselamatan untuk kontrak model aktif belum lengkap. '
+  + 'Catat persetujuannya di Dashboard admin → Training Model → Validasi model.';
+
+/** Alasan AUTO terkunci, atau null bila sudah boleh dibuka. */
+function autoLockReason() {
+  if (!autoAllowedByEnv) return ENV_LOCK_REASON;
+  const snapshot = validationSnapshot();
+  if (!snapshot.complete) return `${VALIDATION_LOCK_REASON} Belum disetujui: ${snapshot.missing.join(', ')}.`;
+  return null;
+}
 
 // Empat tingkat rekomendasi sesuai laporan: MONITOR, REVIEW, PRIORITY_REVIEW, INHIBITED.
 export const RECOMMENDATION_LEVELS = ['MONITOR', 'REVIEW', 'PRIORITY_REVIEW', 'INHIBITED'];
@@ -20,7 +34,8 @@ const reviewMargin = Math.min(0.3, Math.max(0.01, Number(process.env.AI_FEEDER_R
 const telemetryFreshMs = Math.max(5000, Number(process.env.AI_FEEDER_TELEMETRY_FRESH_MS) || 30000);
 
 const requestedMode = VALID_MODES.has(process.env.AI_FEEDER_MODE) ? process.env.AI_FEEDER_MODE : 'observe';
-let mode = requestedMode === 'auto' && !autoUnlocked ? 'observe' : requestedMode;
+// Mode awal tidak pernah AUTO: pembukaannya harus lewat permintaan eksplisit yang tervalidasi.
+let mode = requestedMode === 'auto' ? 'observe' : requestedMode;
 const threshold = Number(process.env.AI_FEEDER_THRESHOLD) || decisionThreshold('feeder') || 0.41;
 const evalMs = Math.max(1000, Number(process.env.AI_FEEDER_EVAL_MS) || 5000);
 const pulseMs = Math.max(500, Number(process.env.AI_FEEDER_PULSE_MS) || 4000);
@@ -69,20 +84,28 @@ export function initFeederAutomation({ io, apply, readControl }) {
   getControl = readControl;
   console.log(
     `[ai-feeder] mode=${mode}, threshold=${threshold}, pulse<=${pulseMs}ms, cooldown=${cooldownMs}ms, MPC=${mpcHorizonSec}s, `
-    + `auto=${autoUnlocked ? 'terbuka' : 'TERKUNCI'}`
+    + `auto=${autoAllowedByEnv ? 'diizinkan env' : 'TERKUNCI'}`
   );
-  if (requestedMode === 'auto' && !autoUnlocked) {
-    console.warn('[ai-feeder] AI_FEEDER_MODE=auto diturunkan ke observe:', AUTO_LOCK_REASON);
+  if (requestedMode === 'auto') {
+    console.warn('[ai-feeder] AI_FEEDER_MODE=auto diturunkan ke observe; AUTO hanya boleh dibuka lewat permintaan tervalidasi.');
   }
 }
 
 export async function setFeederAutomationMode(next) {
   const clean = String(next || '').toLowerCase();
   if (!VALID_MODES.has(clean)) throw new Error('Mode feeder harus off, observe, atau auto.');
-  if (clean === 'auto' && !autoUnlocked) {
-    const err = new Error(`AUTO terkunci. ${AUTO_LOCK_REASON}`);
-    err.status = 423; // Locked
-    throw err;
+  if (clean === 'auto') {
+    if (!autoAllowedByEnv) {
+      const err = new Error(`AUTO terkunci. ${ENV_LOCK_REASON}`);
+      err.status = 423; // Locked
+      throw err;
+    }
+    const gate = await requireValidated();
+    if (!gate.ok) {
+      const err = new Error(`AUTO terkunci. ${VALIDATION_LOCK_REASON} Belum disetujui: ${gate.missing.join(', ')}.`);
+      err.status = 423;
+      throw err;
+    }
   }
   const previousMode = mode;
   mode = clean;
@@ -504,9 +527,11 @@ export function getFeederAutomationStatus() {
   return {
     mode,
     threshold,
-    // AUTO tetap tampil di UI tetapi terkunci sampai model divalidasi di mesin nyata.
-    auto_locked: !autoUnlocked,
-    auto_lock_reason: autoUnlocked ? null : AUTO_LOCK_REASON,
+    // AUTO tetap tampil di UI tetapi terkunci sampai izin env + validasi lengkap.
+    auto_locked: autoLockReason() !== null,
+    auto_lock_reason: autoLockReason(),
+    auto_allowed_by_env: autoAllowedByEnv,
+    model_validation: validationSnapshot(),
     recommendation: lastDecision?.recommendation || null,
     recommendation_levels: RECOMMENDATION_LEVELS,
     recommendation_checks: lastDecision?.checks || null,

@@ -1,7 +1,7 @@
 import { prisma } from '../lib/prisma.js';
-import { bandQuality, scoreMonthlyHealth } from './aiEngine.js';
+import { bandQuality, getAiEngineStatus, scoreMonthlyHealth } from './aiEngine.js';
 import { DEFAULT_SETPOINTS } from '../lib/thresholds.js';
-import { HISTORY_WINDOW, loadSessionsWithRatio, summarizeRatios } from './outputReference.js';
+import { HISTORY_WINDOW, loadSessionsWithRatio, resolveReference, summarizeRatios, oilFactor } from './outputReference.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number(v) || 0));
 
@@ -102,14 +102,39 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
   const criticalSessions = new Set(healthRows.filter((x) => x.status === 'critical').map((x) => x.sessionId));
   const criticalCount = criticalSessions.size;
 
-  // Model Monthly Health dilatih pada ringkasan LIMA SESI terakhir (laporan Tabel 2.4),
-  // jadi fitur yang dikirim ke model dihitung pada jendela itu — bukan rata-rata sebulan.
-  // Agregasi bulanan di atas tetap dipakai untuk pelaporan ke pengguna.
+  // Fitur mengikuti CARA MODEL DILATIH:
+  // - 'session_window'  : ringkasan lima sesi terakhir (model benchmark, laporan Tabel 2.4)
+  // - 'calendar_month'  : agregasi satu bulan kalender penuh (laporan, Saran butir 3) —
+  //                       dipakai otomatis begitu manifest model menyatakannya.
+  const aggregation = getAiEngineStatus().health_aggregation === 'calendar_month'
+    ? 'calendar_month'
+    : 'session_window';
   const windowEnd = logs.at(-1).createdAt;
-  const { sessions: windowSessions } = await loadSessionsWithRatio({
-    before: new Date(windowEnd.getTime() + 1),
-    take: HISTORY_WINDOW,
-  });
+
+  let windowSessions;
+  if (aggregation === 'calendar_month') {
+    const factor = oilFactor();
+    const preds = await prisma.prediction.findMany({ where: { sessionId: { in: sessionIds } }, orderBy: { id: 'asc' } });
+    const predBy = new Map(preds.map((p) => [p.sessionId, p]));
+    windowSessions = [];
+    for (const log of [...logs].reverse()) {
+      const { liters, source } = await resolveReference(log, predBy.get(log.sessionId));
+      const oilKg = Number(log.beratMinyakTotal) || 0;
+      const ratio = liters && liters > 0 ? (oilKg * factor) / liters : null;
+      windowSessions.push({
+        log,
+        sessionId: log.sessionId,
+        referenceL: liters == null ? null : Number(liters.toFixed(3)),
+        referenceSource: source,
+        ratio: ratio != null && Number.isFinite(ratio) ? ratio : null,
+      });
+    }
+  } else {
+    ({ sessions: windowSessions } = await loadSessionsWithRatio({
+      before: new Date(windowEnd.getTime() + 1),
+      take: HISTORY_WINDOW,
+    }));
+  }
   const windowIds = windowSessions.map((x) => x.sessionId);
   const windowHealth = windowIds.length
     ? await prisma.healthStatus.findMany({ where: { sessionId: { in: windowIds } } })
@@ -135,7 +160,7 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
     yieldQuality: clamp(ratioStat.mean ?? 0, 0, 1.2),
     yieldCv: clamp(ratioStat.cv ?? yieldCv, 0, 1),
     criticalRate: windowSessions.length ? windowCritical / windowSessions.length : 0,
-    sessionCountNorm: clamp(windowSessions.length / HISTORY_WINDOW, 0, 1),
+    sessionCountNorm: clamp(windowSessions.length / (aggregation === 'calendar_month' ? 20 : HISTORY_WINDOW), 0, 1),
   };
   const ai = await scoreMonthlyHealth(metrics);
   // Model tidak tersedia → status tidak boleh ditebak dari angka kosong.
@@ -145,7 +170,7 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
     `Rekap bulanan ${monthKey}: ${logs.length} sesi`,
     `yield ${weightedYield.toFixed(1)}%`,
     `kepatuhan pirolisis ${(metrics.pyroQuality * 100).toFixed(0)}%`,
-    `rasio hasil/acuan ${ratioStat.mean == null ? '—' : (ratioStat.mean * 100).toFixed(0) + '%'} (${windowSessions.length} sesi terakhir)`,
+    `rasio hasil/acuan ${ratioStat.mean == null ? '—' : (ratioStat.mean * 100).toFixed(0) + '%'} (${windowSessions.length} sesi, ${aggregation === 'calendar_month' ? 'bulan kalender' : 'jendela sesi'})`,
     `tungku ${(metrics.furnaceQuality * 100).toFixed(0)}%`,
     ai.risk == null ? `AI risk tidak tersedia (${ai.engine})` : `AI risk ${(ai.risk * 100).toFixed(0)}% (${ai.engine})`,
   ].join(' · ');
@@ -163,8 +188,9 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
     engine: ai.engine,
     // Fitur model memakai jendela lima sesi; angka bulanan tetap dilaporkan terpisah.
     feature_window: {
+      aggregation,
       sessions: windowSessions.length,
-      window: HISTORY_WINDOW,
+      window: aggregation === 'calendar_month' ? null : HISTORY_WINDOW,
       mean_output_ratio: ratioStat.mean == null ? null : Number(ratioStat.mean.toFixed(4)),
       output_ratio_cv: ratioStat.cv == null ? null : Number(ratioStat.cv.toFixed(4)),
       critical_rate: Number(metrics.criticalRate.toFixed(4)),

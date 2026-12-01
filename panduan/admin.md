@@ -5,7 +5,7 @@ Admin tidak mengendalikan mesin (itu tugas Operator) dan tidak mengurus penjuala
 
 Cara masuk ada di [README.md](README.md). Pilih peran **Admin**.
 
-Menu Admin: **Status Sistem · Health Check · Data & Rekap · Training Model · Anggota**
+Menu Admin: **Status Sistem · Health Check · Data & Rekap · Training Model · Riwayat Gangguan · Anggota**
 
 ---
 
@@ -125,6 +125,35 @@ bukan data sintetis. Admin tidak perlu paham machine learning untuk memakainya.
 | **Konfigurasi** | Status aktif, apakah model baru dipasang otomatis, perintah trainer, dan folder model. |
 | **Riwayat training** | Sepuluh percobaan terakhir beserta statusnya. |
 
+### Acuan output minyak
+
+Angka pembanding untuk menilai performa tiap sesi. Selama belum ditetapkan, sistem memakai
+perkiraan model — dan itu ditandai **"Masih memakai model"**.
+
+Cara menetapkan: isi **nilai per kg input**, pilih satuannya (**kg minyak per kg input** bila
+mengikuti timbangan — ini yang disarankan), tanggal mulai berlaku, dan **dasar penetapan**
+(wajib, untuk audit). Lalu **Tetapkan acuan**.
+
+> Penetapan baru **tidak mengubah** penilaian sesi lampau. Tiap sesi memakai acuan yang berlaku
+> pada waktunya, dan acuan itu dibekukan di catatan sesi.
+
+### Validasi model
+
+Dua hal yang wajib disetujui sebelum keluaran model dipakai rutin, dan sebelum mode AUTO feeder
+bisa dibuka sama sekali:
+
+| Lingkup | Artinya |
+|---|---|
+| **Validasi lapangan** | Keluaran model sudah dibandingkan dengan hasil mesin nyata. |
+| **Commissioning keselamatan** | Interlock dan prosedur keselamatan sudah diperiksa di lapangan. |
+
+Isi lingkup, nama penanggung jawab, dan catatan bukti, lalu **Setujui lingkup ini**. Persetujuan
+wajib disertai catatan bukti — sistem menolak persetujuan tanpa penjelasan.
+
+Persetujuan terikat pada **kontrak model yang sedang aktif**. Mengganti model berarti validasinya
+perlu diulang. Untuk mencabut, catat ulang lingkup yang sama dengan tombol
+**Catat tanpa menyetujui**.
+
 ### Dua tombolnya
 
 - **Ekspor dataset** — menyimpan data latih ke berkas CSV untuk ditinjau atau dibawa ke tim AI.
@@ -148,7 +177,23 @@ disengaja. Model baru hanya dipasang setelah tim meninjau hasilnya.
 
 ---
 
-## 5. Anggota
+## 5. Riwayat Gangguan
+
+Halaman yang dibagi dengan operator: operator mencatat dari lapangan, admin meninjau.
+
+Tugas admin di sini:
+
+- **Pastikan gangguan benar-benar dicatat.** Tanpa data ini, model kesehatan mesin tidak punya
+  jawaban untuk dipelajari, dan halaman Training Model akan terus menahan pelatihan.
+- **Hapus catatan yang salah input** lewat ikon tong sampah (hanya admin). Perlu konfirmasi, dan
+  perlu diingat bahwa ini memengaruhi data latih.
+
+Tingkat **sedang** dan **berat** dihitung sebagai kejadian berisiko saat melatih model. Pelatihan
+baru aktif setelah ada minimal **5** kejadian berisiko tercatat.
+
+---
+
+## 6. Anggota
 
 Daftar anggota program (ketua, anggota, operator lapangan).
 
@@ -161,7 +206,7 @@ di sini tidak membuat akun baru untuk masuk web.
 
 ---
 
-## 6. Kalau ada yang tidak wajar
+## 7. Kalau ada yang tidak wajar
 
 | Yang terlihat | Langkah |
 |---|---|

@@ -2,8 +2,8 @@ import {
   DECLINE_RATIO_THRESHOLD,
   HISTORY_SCALE,
   HISTORY_WINDOW,
-  OUTPUT_REFERENCE_CONSTANTS,
   loadSessionsWithRatio,
+  outputReferenceConstants,
   summarizeRatios,
 } from './outputReference.js';
 
@@ -57,4 +57,5 @@ export async function buildQualityHistory({ before = null, excludeSessionId = nu
   };
 }
 
-export const QUALITY_HISTORY_CONSTANTS = OUTPUT_REFERENCE_CONSTANTS;
+export const QUALITY_HISTORY_CONSTANTS = outputReferenceConstants();
+export { outputReferenceConstants };
