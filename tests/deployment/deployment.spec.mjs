@@ -306,7 +306,12 @@ function csvFields(type) {
   if (type === 'health') return { ...common, session_id: (r) => r.session_id, status: (r) => r.status, keterangan: (r) => r.keterangan };
   if (type === 'feeder') return { ...common, aksi: (r) => r.action, sumber: (r) => r.source, suhu_pirolisis_c: (r) => r.suhu_pirolisis, suhu_tungku_c: (r) => r.suhu_tungku, berat_sampah_kg: (r) => r.berat_sampah, ai_score: (r) => r.ai_score, alasan: (r) => r.reason };
   return { ...common, session_id: (r) => r.session_id, berat_sampah_kg: (r) => r.berat_sampah_total, berat_minyak_kg: (r) => r.berat_minyak_total, yield_persen: (r) => r.yield_percent,
-    prediksi_yield_ai_persen: (r) => r.predicted_yield, actual_yield_prediksi_persen: (r) => r.actual_yield,
+    acuan_hasil_ai_l_per_kg: (r) => r.yield_ref_l_per_kg, estimasi_minyak_ai_liter: (r) => r.expected_oil_l,
+    skor_performa_ai_poin: (r) => r.quality_score, skor_performa_terukur_poin: (r) => r.actual_performance_score,
+    rasio_hasil_per_acuan: (r) => r.output_ratio, acuan_dipakai_liter: (r) => r.reference_oil_l,
+    asal_acuan: (r) => r.reference_source, komposisi_bahan_rasio: (r) => r.komposisi_bahan,
+    tren_suhu_pirolisis_c_per_menit: (r) => r.pyro_trend_c_per_min, kontrak_model_ai: (r) => r.ai_contract,
+    prediksi_yield_persen_kontrak_v1: (r) => r.predicted_yield, actual_yield_prediksi_persen: (r) => r.actual_yield,
     suhu_pirolisis_avg_c: (r) => r.suhu_pirolisis_avg, suhu_tungku_avg_c: (r) => r.suhu_tungku_avg,
     suhu_pirolisis_filtered_c: (r) => r.suhu_pirolisis_filtered, suhu_tungku_filtered_c: (r) => r.suhu_tungku_filtered,
     setpoint_pirolisis_bawah_c: (r) => r.pirolisis_setpoint?.bawah, setpoint_pirolisis_atas_c: (r) => r.pirolisis_setpoint?.atas,

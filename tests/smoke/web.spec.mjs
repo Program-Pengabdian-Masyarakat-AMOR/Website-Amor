@@ -70,8 +70,8 @@ test('publik, proteksi halaman privat, dan validasi login', async ({ page, reque
 });
 
 const routes = {
-  admin: ['/dashboard', '/dashboard/health', '/dashboard/rekap', '/dashboard/members'],
-  operator: ['/dashboard', '/dashboard/monitoring', '/dashboard/kontrol'],
+  admin: ['/dashboard', '/dashboard/health', '/dashboard/rekap', '/dashboard/training', '/dashboard/gangguan', '/dashboard/members'],
+  operator: ['/dashboard', '/dashboard/monitoring', '/dashboard/kontrol', '/dashboard/gangguan'],
   management: ['/dashboard', '/dashboard/sales', '/dashboard/konten'],
 };
 for (const role of Object.keys(routes)) {
@@ -96,6 +96,11 @@ for (const role of Object.keys(routes)) {
     await expect(page).toHaveURL(/\/dashboard$/);
     const deniedApi = role === 'admin' ? '/sales' : role === 'operator' ? '/members' : '/control';
     expect((await request.get(`${API}/api${deniedApi}`, { headers: headers(role) })).status()).toBe(403);
+    // Tata kelola model hanya admin; catatan gangguan hanya admin + operator.
+    expect((await request.get(`${API}/api/training/status`, { headers: headers(role) })).status())
+      .toBe(role === 'admin' ? 200 : 403);
+    expect((await request.get(`${API}/api/faults`, { headers: headers(role) })).status())
+      .toBe(role === 'management' ? 403 : 200);
     await page.getByRole('button', { name: 'Keluar', exact: true }).click();
     await expect(page).toHaveURL(/\/administrator\/login$/);
     expect(await page.evaluate(() => localStorage.getItem('amor.token'))).toBeNull();
@@ -167,7 +172,19 @@ for (const [type, label] of csvTypes) {
           assert.equal(actual.berat_sampah_kg, stringNumber(source.berat_sampah_total));
           assert.equal(actual.berat_minyak_kg, stringNumber(source.berat_minyak_total));
           assert.equal(actual.yield_persen, stringNumber(source.yield_percent));
-          assert.equal(actual.prediksi_yield_ai_persen, stringNumber(source.predicted_yield));
+          // Kontrak AI v2: acuan hasil (L/kg), estimasi liter, skor prediksi & terukur.
+          assert.equal(actual.acuan_hasil_ai_l_per_kg, stringNumber(source.yield_ref_l_per_kg));
+          assert.equal(actual.estimasi_minyak_ai_liter, stringNumber(source.expected_oil_l));
+          assert.equal(actual.skor_performa_ai_poin, stringNumber(source.quality_score));
+          assert.equal(actual.skor_performa_terukur_poin, stringNumber(source.actual_performance_score));
+          assert.equal(actual.rasio_hasil_per_acuan, stringNumber(source.output_ratio));
+          assert.equal(actual.acuan_dipakai_liter, stringNumber(source.reference_oil_l));
+          assert.equal(actual.asal_acuan, source.reference_source || '');
+          assert.equal(actual.komposisi_bahan_rasio, stringNumber(source.komposisi_bahan));
+          assert.equal(actual.tren_suhu_pirolisis_c_per_menit, stringNumber(source.pyro_trend_c_per_min));
+          assert.equal(actual.kontrak_model_ai, source.ai_contract || '');
+          // Kolom persen kontrak v1 dipertahankan agar baris lama tidak salah tafsir.
+          assert.equal(actual.prediksi_yield_persen_kontrak_v1, stringNumber(source.predicted_yield));
           assert.equal(actual.actual_yield_prediksi_persen, stringNumber(source.actual_yield));
           assert.equal(actual.suhu_pirolisis_avg_c, stringNumber(source.suhu_pirolisis_avg));
           assert.equal(actual.suhu_tungku_avg_c, stringNumber(source.suhu_tungku_avg));
