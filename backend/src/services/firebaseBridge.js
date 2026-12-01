@@ -48,6 +48,14 @@ const bridgeState = {
 };
 
 const num = (v) => (v == null || Number.isNaN(Number(v)) ? 0 : Number(v));
+// Rasio komposisi hanya diterima pada 0..1 (atau 0..100 bila firmware memakai persen).
+const ratioOrNull = (v) => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (n <= 1) return n;
+  return n <= 100 ? n / 100 : null;
+};
 const firstFinite = (...values) => {
   for (const value of values) {
     if (value == null || value === '') continue;
@@ -73,6 +81,9 @@ function buildTelemetry() {
     berat_minyak: num(monitoring.berat_minyak),
     berat_sampah_total: num(monitoring.berat_sampah_total),
     status_gas: Boolean(monitoring.status_gas),
+    // waste_ratio versi laporan = catatan komposisi bahan baku operator (0..1).
+    // Node Firebase opsional; bila kosong, model memakai proksi sisa bahan baku.
+    komposisi_bahan: ratioOrNull(monitoring.komposisi_bahan ?? monitoring.komposisi_plastik ?? monitoring.waste_ratio),
     status_sistem: normalizeStatus(monitoring.status_sistem),
     // Field baru bersifat additive; FE lama aman mengabaikannya.
     // Kontrak AI v2: referensi hasil sehat (L/kg), estimasi liter, dan skor performa 0-100.
@@ -220,6 +231,7 @@ function updateSessionStats(t) {
     predictYieldReference({
       inputKg: t.berat_sampah_total,
       wasteKg: t.berat_sampah,
+      wasteRatio: t.komposisi_bahan,
       pyroC: temps.filteredPir,
       furnaceC: temps.filteredTun,
       pyroBand: bands.pirolisis,
@@ -532,6 +544,8 @@ async function applyFeederState(value, { source = 'manual', reason = 'perintah o
 
   const t = telemetry || getLatestTelemetry();
   try {
+    const trends = getCurrentTrends();
+    const totalKg = Math.max(1, num(t?.berat_sampah_total) || num(t?.berat_sampah) || 1);
     const log = await prisma.feederMovement.create({
       data: {
         action: desired ? 'on' : 'off',
@@ -541,6 +555,18 @@ async function applyFeederState(value, { source = 'manual', reason = 'perintah o
         suhuTungku: Number.isFinite(Number(t?.suhu_tungku)) ? Number(t.suhu_tungku) : null,
         beratSampah: Number.isFinite(Number(t?.berat_sampah)) ? Number(t.berat_sampah) : null,
         aiScore: Number.isFinite(Number(aiScore)) ? Number(aiScore) : null,
+        // Snapshot konteks agar keputusan operator dapat dipakai sebagai label pelatihan.
+        pirolisisSetpointBawah: num(control.pirolisis?.bawah) || null,
+        pirolisisSetpointAtas: num(control.pirolisis?.atas) || null,
+        tungkuSetpointBawah: num(control.tungku?.bawah) || null,
+        tungkuSetpointAtas: num(control.tungku?.atas) || null,
+        pyroTrendCPerMin: Number.isFinite(Number(trends?.pyro_c_per_min)) ? Number(trends.pyro_c_per_min) : null,
+        furnaceTrendCPerMin: Number.isFinite(Number(trends?.furnace_c_per_min)) ? Number(trends.furnace_c_per_min) : null,
+        wasteRatio: Number.isFinite(Number(t?.komposisi_bahan))
+          ? Number(t.komposisi_bahan)
+          : Number(Math.min(1, num(t?.berat_sampah) / totalKg).toFixed(4)),
+        statusGas: typeof t?.status_gas === 'boolean' ? t.status_gas : null,
+        statusSistem: t?.status_sistem ?? null,
       },
     });
     const dto = {
