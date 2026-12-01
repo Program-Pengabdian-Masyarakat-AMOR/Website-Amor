@@ -66,8 +66,14 @@ model HealthStatus {
 model Prediction {
   id            Int    @id @default(autoincrement())
   sessionId     String
+  // Kontrak v1: persen yield. Baris lama tetap dalam satuan persen.
   predictedYield Float?
   actualYield   Float?
+  // Kontrak AI v2: referensi hasil sehat (L/kg), estimasi liter, dan skor performa 0-100.
+  yieldRefLPerKg Float?
+  expectedOilL   Float?
+  qualityScore   Float?
+  aiContract     String?  // mis. "AMOR-AI-v2-..."; null = baris kontrak v1
 }
 
 model FeederMovement {

@@ -1,40 +1,81 @@
 import { existsSync, readFileSync } from 'fs';
-import { dirname, resolve } from 'path';
+import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const defaultModelDir = resolve(here, '../../models');
+const defaultModelDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../models');
 
+// Kontrak AI v2 (AMOR-AI-v2-breaking-quality-target-and-features).
+// Empat model decision support; urutan fitur WAJIB sama dengan model_manifest.json.
+//
+// - yield        : regresi  → referensi hasil minyak sehat, satuan L/kg massa input
+// - quality      : regresi  → skor performa output sesi, skala 0–100
+// - feeder       : klasifikasi → probabilitas rekomendasi menambah bahan baku (ambang 0,41)
+// - monthlyHealth: klasifikasi → probabilitas risiko kesehatan mesin
+//
+// Model klasifikasi mengeluarkan dua tensor (`label`, `probabilities`); yang dipakai adalah
+// kolom ke-2 `probabilities`. Model regresi mengeluarkan satu tensor (`variable`).
 const MODEL_SPECS = {
-  yield: { file: 'yield_predictor.onnx', features: 10, outputKind: 'linear' },
-  feeder: { file: 'feeder_policy.onnx', features: 9, outputKind: 'probability' },
-  monthlyHealth: { file: 'monthly_health.onnx', features: 6, outputKind: 'probability' },
-};
-
-// Koefisien ini identik dengan model staging hasil training terbaru. Fallback hanya
-// dipakai bila onnxruntime/model tidak tersedia, sehingga kontrak fitur tetap sama.
-const FALLBACK = {
   yield: {
-    w: [-0.5838632826, 1.8355195560, 0.2190617987, 2.7504364291, 2.9134448712, 0.7633867670, -0.2449856201, -1.7120248151, 24.5528398493, -0.4774587045],
-    b: 25.1938378397,
-    sigmoid: false,
+    file: 'yield_predictor.onnx',
+    manifestKey: 'yield',
+    features: 10,
+    task: 'regression',
+    featureNames: [
+      'input_mass_norm', 'pyro_temp_norm', 'furnace_temp_norm',
+      'pyro_setpoint_quality', 'furnace_setpoint_quality',
+      'pyro_target_center_norm', 'furnace_target_center_norm',
+      'progress', 'waste_ratio', 'pyro_trend_norm',
+    ],
+  },
+  quality: {
+    file: 'quality_predictor.onnx',
+    manifestKey: 'quality',
+    features: 10,
+    task: 'regression',
+    featureNames: [
+      'input_mass_norm', 'pyro_temp_norm', 'furnace_temp_norm',
+      'pyro_setpoint_quality', 'furnace_setpoint_quality',
+      'last_output_ratio', 'rolling_output_ratio', 'rolling_output_cv',
+      'decline_streak_norm', 'history_count_norm',
+    ],
   },
   feeder: {
-    w: [0.2261644655, 0.8293994595, 0.5059953095, 1.2822537112, 2.6154055615, 0.3069367649, 0.2337860650, -3.7056611405, 3.3225025231],
-    b: -6.4235124889,
-    sigmoid: true,
+    file: 'feeder_policy_v21.onnx',
+    manifestKey: 'feeder',
+    features: 9,
+    task: 'classification',
+    defaultThreshold: 0.41,
+    featureNames: [
+      'pyro_error_band_norm', 'pyro_headroom_low_norm',
+      'furnace_error_band_norm', 'furnace_headroom_low_norm',
+      'waste_ratio', 'pyro_trend_norm', 'furnace_trend_norm',
+      'gas_flag', 'running_flag',
+    ],
   },
   monthlyHealth: {
-    w: [-7.6008106207, -6.0068499577, -3.6441992016, 3.1923927320, 4.2770248665, -1.4035419955],
-    b: 13.0970958272,
-    sigmoid: true,
+    file: 'monthly_health.onnx',
+    manifestKey: 'monthly_health',
+    features: 6,
+    task: 'classification',
+    defaultThreshold: 0.5,
+    featureNames: [
+      'pyro_quality', 'furnace_quality', 'yield_quality',
+      'yield_cv', 'critical_rate', 'session_count_norm',
+    ],
   },
 };
+
+export const AI_MODEL_KINDS = Object.keys(MODEL_SPECS);
 
 export const DEFAULT_AI_BANDS = {
   pirolisis: { bawah: 380, atas: 420 },
   tungku: { bawah: 780, atas: 820 },
 };
+
+// Jendela riwayat fitur Quality: laporan memakai lima sesi selesai sebelum sesi target.
+export const QUALITY_HISTORY_WINDOW = 5;
+// history_count_norm dinormalisasi terhadap skala 20 batch dan dibatasi maksimum 1.
+export const QUALITY_HISTORY_SCALE = 20;
 
 let ort = null;
 let ortLoadAttempted = false;
@@ -43,54 +84,36 @@ let ortLoadPromise = null;
 const sessions = new Map();
 const failures = new Map();
 const sessionPromises = new Map();
+let manifestCache = null;
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number(v) || 0));
-const sigmoid = (x) => 1 / (1 + Math.exp(-x));
-
-function fallbackRun(kind, x) {
-  const spec = FALLBACK[kind];
-  const score = spec.b + spec.w.reduce((sum, w, i) => sum + w * (Number(x[i]) || 0), 0);
-  return spec.sigmoid ? sigmoid(score) : score;
-}
+const finite = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 
 async function loadOrt() {
   // Runtime sudah berhasil dimuat.
   if (ort) return ort;
 
-  // Ada proses load yang sedang berlangsung.
-  // Semua pemanggil harus menunggu Promise yang sama,
-  // bukan mengembalikan `ort` yang masih null.
-  if (ortLoadPromise) {
-    return ortLoadPromise;
-  }
+  // Ada proses load yang sedang berlangsung: semua pemanggil menunggu Promise yang sama.
+  if (ortLoadPromise) return ortLoadPromise;
 
-  // Jika sebelumnya sudah benar-benar gagal dimuat,
-  // pertahankan fallback untuk proses ini.
-  if (ortLoadAttempted && failures.has('runtime')) {
-    return null;
-  }
+  // Sudah benar-benar gagal pada proses ini.
+  if (ortLoadAttempted && failures.has('runtime')) return null;
 
   ortLoadAttempted = true;
 
   ortLoadPromise = (async () => {
     try {
       const mod = await import('onnxruntime-node');
-
       ort = mod.default || mod;
       failures.delete('runtime');
-
       console.log('[ai] ONNX Runtime Node aktif.');
-
       return ort;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-
       failures.set('runtime', message);
-
-      console.warn(
-        '[ai] onnxruntime-node belum tersedia — memakai fallback numerik identik dengan model staging.'
-      );
-
+      // Tidak ada fallback numerik pada kontrak v2: koefisien linear v1 tidak lagi sahih,
+      // jadi lebih baik prediksi dikosongkan daripada menyajikan angka yang menyesatkan.
+      console.error('[ai] onnxruntime-node tidak tersedia — prediksi AI dikosongkan:', message);
       return null;
     } finally {
       ortLoadPromise = null;
@@ -119,47 +142,54 @@ function readModelManifest() {
   }
 }
 
-async function getSession(kind) {
-  // Session sudah tersedia.
-  if (sessions.has(kind)) {
-    return sessions.get(kind);
-  }
+function manifest() {
+  if (manifestCache === null) manifestCache = readModelManifest();
+  return manifestCache;
+}
 
-  // Session yang sama sedang dibuat oleh request lain.
-  // Tunggu Promise yang sama agar tidak membuat beberapa
-  // InferenceSession secara paralel.
-  if (sessionPromises.has(kind)) {
-    return sessionPromises.get(kind);
-  }
+/** Nama kontrak model aktif, dipakai menandai baris prediksi di database. */
+export function aiContract() {
+  return manifest()?.contract || null;
+}
+
+/** Ambang keputusan model klasifikasi: manifest lebih diutamakan daripada bawaan kode. */
+export function decisionThreshold(kind) {
+  const spec = MODEL_SPECS[kind];
+  if (!spec?.defaultThreshold) return null;
+  const meta = manifest()?.models?.[spec.manifestKey];
+  const fromManifest = Number(meta?.decision_threshold ?? meta?.benchmark_metrics?.test?.threshold);
+  return Number.isFinite(fromManifest) && fromManifest > 0 && fromManifest < 1
+    ? fromManifest
+    : spec.defaultThreshold;
+}
+
+async function getSession(kind) {
+  if (sessions.has(kind)) return sessions.get(kind);
+
+  // Session yang sama sedang dibuat pemanggil lain: tunggu Promise yang sama
+  // agar tidak membuat beberapa InferenceSession paralel.
+  if (sessionPromises.has(kind)) return sessionPromises.get(kind);
 
   const promise = (async () => {
     const runtime = await loadOrt();
     if (!runtime) return null;
 
     const path = modelPath(kind);
-
     if (!existsSync(path)) {
       failures.set(kind, `Model tidak ditemukan: ${path}`);
       return null;
     }
 
     try {
-      const session = await runtime.InferenceSession.create(path, {
-        executionProviders: ['cpu'],
-      });
-
+      const session = await runtime.InferenceSession.create(path, { executionProviders: ['cpu'] });
       sessions.set(kind, session);
       failures.delete(kind);
-
       console.log(`[ai] model ${kind} dimuat: ${path}`);
-
       return session;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-
       failures.set(kind, message);
       console.error(`[ai] gagal memuat model ${kind}:`, message);
-
       return null;
     } finally {
       sessionPromises.delete(kind);
@@ -167,31 +197,52 @@ async function getSession(kind) {
   })();
 
   sessionPromises.set(kind, promise);
-
   return promise;
 }
 
+/** Ambil nilai keluaran sesuai tipe model: regresi = tensor tunggal, klasifikasi = probabilitas kelas 1. */
+function readOutput(spec, outputs) {
+  const tensors = Object.values(outputs);
+  if (spec.task === 'classification') {
+    // `probabilities` berbentuk [1, 2]; kolom ke-2 = probabilitas kelas positif.
+    const probs = tensors.find((t) => t?.dims?.length === 2 && t.dims[1] === 2);
+    if (!probs) throw new Error('Tensor probabilities tidak ditemukan pada keluaran model.');
+    return Number(probs.data[1]);
+  }
+  const variable = outputs.variable || tensors[0];
+  if (!variable?.data?.length) throw new Error('Tensor keluaran regresi kosong.');
+  return Number(variable.data[0]);
+}
+
+/**
+ * Jalankan satu inferensi. Nilai `null` berarti prediksi TIDAK tersedia
+ * (runtime/model gagal) — pemanggil wajib menampilkannya sebagai kosong,
+ * bukan menggantinya dengan angka tebakan.
+ */
 async function infer(kind, features) {
   const spec = MODEL_SPECS[kind];
   if (!spec) throw new Error(`Model AI tidak dikenal: ${kind}`);
   if (!Array.isArray(features) || features.length !== spec.features) {
     throw new Error(`Fitur ${kind} harus berjumlah ${spec.features}.`);
   }
-  const clean = features.map((v) => Number.isFinite(Number(v)) ? Number(v) : 0);
+  const clean = features.map((v) => finite(v, 0));
   const session = await getSession(kind);
-  if (!session || !ort) return { value: fallbackRun(kind, clean), engine: 'fallback' };
+  if (!session || !ort) {
+    return { value: null, engine: 'unavailable', reason: failures.get('runtime') || failures.get(kind) || 'model belum dimuat' };
+  }
 
   try {
     const tensor = new ort.Tensor('float32', Float32Array.from(clean), [1, spec.features]);
-    const outputs = await session.run({ features: tensor });
-    const output = outputs.output || outputs[Object.keys(outputs)[0]];
-    const value = Number(output?.data?.[0]);
+    const outputs = await session.run({ [session.inputNames[0]]: tensor });
+    const value = readOutput(spec, outputs);
     if (!Number.isFinite(value)) throw new Error('Output ONNX bukan angka valid.');
-    return { value, engine: 'onnx' };
+    failures.delete(`${kind}:inference`);
+    return { value, engine: 'onnx', reason: null };
   } catch (e) {
-    failures.set(`${kind}:inference`, e.message);
-    console.error(`[ai] inference ${kind} gagal; fallback dipakai:`, e.message);
-    return { value: fallbackRun(kind, clean), engine: 'fallback' };
+    const message = e instanceof Error ? e.message : String(e);
+    failures.set(`${kind}:inference`, message);
+    console.error(`[ai] inference ${kind} gagal:`, message);
+    return { value: null, engine: 'error', reason: message };
   }
 }
 
@@ -217,63 +268,114 @@ export function bandQuality(value, band, fallback) {
 }
 
 /**
- * Yield model setpoint-aware features:
- * 0 input mass / 20 kg
- * 1 absolute pyro temperature normalized from 300..500 C
- * 2 absolute furnace temperature normalized from 500..1000 C
- * 3 pyro compliance to the active operator band
- * 4 furnace compliance to the active operator band
- * 5 active pyro-band center relative to 400 C
- * 6 active furnace-band center relative to 800 C
- * 7 process progress vs 90 min
- * 8 projected oil recovery from current recovery/progress
- * 9 running flag
+ * Lima fitur kondisi proses yang dipakai BERSAMA oleh model yield dan quality,
+ * dengan skala yang sama seperti kontrak v1 (lihat AI-V2-KONTRAK.md (akar repo)):
+ * 0 massa input / 20 kg
+ * 1 suhu pirolisis absolut dinormalisasi dari 300..500 °C
+ * 2 suhu tungku absolut dinormalisasi dari 500..1000 °C
+ * 3 kepatuhan pirolisis terhadap pita setpoint aktif
+ * 4 kepatuhan tungku terhadap pita setpoint aktif
  */
-export async function predictYield({
+function processFeatures({ inputKg, pyroC, furnaceC, pyroBand, furnaceBand }) {
+  const input = Math.max(0, finite(inputKg));
+  const pyro = finite(pyroC);
+  const furnace = finite(furnaceC);
+  return [
+    clamp(input / 20, 0, 2),
+    clamp((pyro - 300) / 200, -0.5, 1.5),
+    clamp((furnace - 500) / 500, -0.5, 1.5),
+    bandQuality(pyro, pyroBand, DEFAULT_AI_BANDS.pirolisis),
+    bandQuality(furnace, furnaceBand, DEFAULT_AI_BANDS.tungku),
+  ];
+}
+
+/**
+ * Model yield v2: referensi hasil minyak SEHAT dalam L per kg massa input.
+ * Nilai ini bukan persentase. Estimasi liter = refLPerKg × massa input
+ * (lihat laporan BAB III, subbab Yield Prediction).
+ *
+ * Fitur 5..9: pusat pita pirolisis vs 400 °C, pusat pita tungku vs 800 °C,
+ * progres proses vs 90 menit, rasio sisa bahan baku, dan tren suhu pirolisis.
+ */
+export async function predictYieldReference({
   inputKg,
-  oilKg,
+  wasteKg,
   pyroC,
   furnaceC,
   pyroBand = DEFAULT_AI_BANDS.pirolisis,
   furnaceBand = DEFAULT_AI_BANDS.tungku,
   elapsedMs,
-  running = true,
+  pyroTrendCPerMin = 0,
 } = {}) {
-  const input = Math.max(0, Number(inputKg) || 0);
-  const oil = Math.max(0, Number(oilKg) || 0);
-  const pyro = Number(pyroC) || 0;
-  const furnace = Number(furnaceC) || 0;
+  const input = Math.max(0, finite(inputKg));
   const pBand = normalizeBand(pyroBand, DEFAULT_AI_BANDS.pirolisis);
   const fBand = normalizeBand(furnaceBand, DEFAULT_AI_BANDS.tungku);
-  const elapsedMin = Math.max(0, (Number(elapsedMs) || 0) / 60000);
+  const elapsedMin = Math.max(0, finite(elapsedMs) / 60000);
   const progress = clamp(elapsedMin / 90, 0.05, 1.5);
-  const currentRecovery = input > 0 ? oil / input : 0;
-  const projectedRecovery = clamp(currentRecovery / Math.max(progress, 0.2), 0, 0.8);
+  const total = Math.max(1, input || finite(wasteKg) || 1);
 
   const features = [
-    clamp(input / 20, 0, 2),
-    clamp((pyro - 300) / 200, -0.5, 1.5),
-    clamp((furnace - 500) / 500, -0.5, 1.5),
-    bandQuality(pyro, pBand, DEFAULT_AI_BANDS.pirolisis),
-    bandQuality(furnace, fBand, DEFAULT_AI_BANDS.tungku),
+    ...processFeatures({ inputKg: input, pyroC, furnaceC, pyroBand: pBand, furnaceBand: fBand }),
     clamp((bandCenter(pBand) - 400) / 100, -1.5, 1.5),
     clamp((bandCenter(fBand) - 800) / 200, -1.5, 1.5),
     progress,
-    projectedRecovery,
-    running ? 1 : 0,
+    clamp(finite(wasteKg) / total, 0, 1),
+    clamp(finite(pyroTrendCPerMin) / 5, -2, 2),
   ];
+
   const out = await infer('yield', features);
+  const refLPerKg = out.value == null ? null : Number(clamp(out.value, 0, 2).toFixed(4));
   return {
-    predictedYield: Number(clamp(out.value, 0, 90).toFixed(1)),
+    refLPerKg,
+    expectedOilL: refLPerKg == null || input <= 0 ? null : Number((refLPerKg * input).toFixed(2)),
     engine: out.engine,
+    reason: out.reason,
     features,
     context: { pyro_band: pBand, furnace_band: fBand },
   };
 }
 
 /**
- * Feeder model features are expressed relative to the CURRENT user setpoint band.
- * Online trends are supplied by feederAutomation and later combined with lightweight MPC.
+ * Model quality v2: skor performa output sesi pada skala 0–100.
+ * Lima fitur pertama = kondisi proses sesi berjalan; lima terakhir = ringkasan
+ * riwayat batch yang SUDAH selesai (output aktual sesi target tidak dipakai).
+ * Ringkasan riwayat dihitung di services/qualityHistory.js.
+ */
+export async function predictQualityScore({
+  inputKg,
+  pyroC,
+  furnaceC,
+  pyroBand = DEFAULT_AI_BANDS.pirolisis,
+  furnaceBand = DEFAULT_AI_BANDS.tungku,
+  history,
+} = {}) {
+  const pBand = normalizeBand(pyroBand, DEFAULT_AI_BANDS.pirolisis);
+  const fBand = normalizeBand(furnaceBand, DEFAULT_AI_BANDS.tungku);
+
+  const features = [
+    ...processFeatures({ inputKg, pyroC, furnaceC, pyroBand: pBand, furnaceBand: fBand }),
+    clamp(history?.lastOutputRatio, 0, 1.5),
+    clamp(history?.rollingOutputRatio, 0, 1.5),
+    clamp(history?.rollingOutputCv, 0, 1),
+    clamp(history?.declineStreakNorm, 0, 1),
+    clamp(history?.historyCountNorm, 0, 1),
+  ];
+
+  const out = await infer('quality', features);
+  return {
+    score: out.value == null ? null : Number(clamp(out.value, 0, 100).toFixed(1)),
+    engine: out.engine,
+    reason: out.reason,
+    features,
+    history_sessions: finite(history?.sessions),
+    context: { pyro_band: pBand, furnace_band: fBand },
+  };
+}
+
+/**
+ * Model feeder v2.1: probabilitas rekomendasi menambah bahan baku, relatif terhadap
+ * pita setpoint operator saat ini. Tren online dipasok feederAutomation.
+ * Keluaran model adalah REKOMENDASI untuk operator, bukan perintah aktuator.
  */
 export async function scoreFeeder({
   pyroC,
@@ -289,35 +391,43 @@ export async function scoreFeeder({
 } = {}) {
   const pBand = normalizeBand(pyroBand, DEFAULT_AI_BANDS.pirolisis);
   const fBand = normalizeBand(furnaceBand, DEFAULT_AI_BANDS.tungku);
-  const pyro = Number(pyroC) || 0;
-  const furnace = Number(furnaceC) || 0;
+  const pyro = finite(pyroC);
+  const furnace = finite(furnaceC);
   const pCenter = bandCenter(pBand);
   const fCenter = bandCenter(fBand);
   const pHalf = Math.max((pBand.atas - pBand.bawah) / 2, 5);
   const fHalf = Math.max((fBand.atas - fBand.bawah) / 2, 5);
-  const total = Math.max(1, Number(inputKg) || Number(wasteKg) || 1);
+  const total = Math.max(1, finite(inputKg) || finite(wasteKg) || 1);
 
   const features = [
     clamp((pCenter - pyro) / pHalf, -2.5, 2.5),
     clamp((pyro - pBand.bawah) / pHalf, -2.5, 3),
     clamp((fCenter - furnace) / fHalf, -2.5, 2.5),
     clamp((furnace - fBand.bawah) / fHalf, -2.5, 3),
-    clamp((Number(wasteKg) || 0) / total, 0, 1),
-    clamp((Number(pyroTrendCPerMin) || 0) / 5, -2, 2),
-    clamp((Number(furnaceTrendCPerMin) || 0) / 10, -2, 2),
+    clamp(finite(wasteKg) / total, 0, 1),
+    clamp(finite(pyroTrendCPerMin) / 5, -2, 2),
+    clamp(finite(furnaceTrendCPerMin) / 10, -2, 2),
     gas === true ? 1 : 0,
     running === true ? 1 : 0,
   ];
+
   const out = await infer('feeder', features);
   return {
-    probability: Number(clamp(out.value, 0, 1).toFixed(4)),
+    probability: out.value == null ? null : Number(clamp(out.value, 0, 1).toFixed(4)),
+    threshold: decisionThreshold('feeder'),
     engine: out.engine,
+    reason: out.reason,
     features,
-    context: { pyro_band: pBand, furnace_band: fBand, pyro_trend_c_per_min: Number(pyroTrendCPerMin) || 0, furnace_trend_c_per_min: Number(furnaceTrendCPerMin) || 0 },
+    context: {
+      pyro_band: pBand,
+      furnace_band: fBand,
+      pyro_trend_c_per_min: finite(pyroTrendCPerMin),
+      furnace_trend_c_per_min: finite(furnaceTrendCPerMin),
+    },
   };
 }
 
-/** Monthly health risk model. pyro/furnace quality = adherence to each session's active band. */
+/** Model risiko kesehatan mesin. pyro/furnace quality = kepatuhan terhadap pita aktif tiap sesi. */
 export async function scoreMonthlyHealth({ pyroQuality, furnaceQuality, yieldQuality, yieldCv, criticalRate, sessionCountNorm } = {}) {
   const features = [
     clamp(pyroQuality, 0, 1),
@@ -328,24 +438,39 @@ export async function scoreMonthlyHealth({ pyroQuality, furnaceQuality, yieldQua
     clamp(sessionCountNorm, 0, 1),
   ];
   const out = await infer('monthlyHealth', features);
-  return { risk: Number(clamp(out.value, 0, 1).toFixed(4)), engine: out.engine, features };
+  return {
+    risk: out.value == null ? null : Number(clamp(out.value, 0, 1).toFixed(4)),
+    threshold: decisionThreshold('monthlyHealth'),
+    engine: out.engine,
+    reason: out.reason,
+    features,
+  };
 }
 
 export function getAiEngineStatus() {
+  const man = manifest();
   return {
-    runtime: ort ? 'onnxruntime-node' : ortLoadAttempted ? 'fallback' : 'not-initialized',
-    models: Object.fromEntries(Object.keys(MODEL_SPECS).map((k) => [k, {
+    runtime: ort ? 'onnxruntime-node' : ortLoadAttempted ? 'unavailable' : 'not-initialized',
+    contract: man?.contract || null,
+    schema_version: man?.schema_version || null,
+    production_ready: man?.production_ready ?? null,
+    source: man?.source || null,
+    models: Object.fromEntries(AI_MODEL_KINDS.map((k) => [k, {
       path: modelPath(k),
+      file: MODEL_SPECS[k].file,
       loaded: sessions.has(k),
+      task: MODEL_SPECS[k].task,
       features: MODEL_SPECS[k].features,
+      feature_names: MODEL_SPECS[k].featureNames,
+      threshold: decisionThreshold(k),
       failure: failures.get(k) || failures.get(`${k}:inference`) || null,
     }])),
     runtimeFailure: failures.get('runtime') || null,
-    manifest: readModelManifest(),
+    manifest: man,
   };
 }
 
 export async function warmupAiEngine() {
-  await Promise.all(Object.keys(MODEL_SPECS).map((kind) => getSession(kind)));
+  await Promise.all(AI_MODEL_KINDS.map((kind) => getSession(kind)));
   return getAiEngineStatus();
 }

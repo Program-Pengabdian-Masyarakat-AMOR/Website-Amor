@@ -1,15 +1,13 @@
 {
-  "generated_at": "2026-08-14T13:30:30.806987+00:00",
-  "provenance": "trained_on_dynamic_setpoint_synthetic_reference_informed_dataset",
-  "rows": {
-    "yield": 600,
-    "feeder": 600,
-    "monthlyHealth": 600
-  },
-  "control_strategy": "dynamic_setpoint_onnx_plus_lightweight_mpc",
-  "setpoint_contract": "model receives the active operator band; no fixed reactor target is assumed",
-  "backend_contract": {
+  "schema_version": 2,
+  "contract": "AMOR-AI-v2-breaking-quality-target-and-features",
+  "source": "SYNTHETIC_BENCHMARK",
+  "production_ready": false,
+  "models": {
     "yield": {
+      "task": "regression",
+      "target": "healthy_reference_l_per_kg",
+      "output_unit": "L_per_kg (healthy baseline)",
       "features": [
         "input_mass_norm",
         "pyro_temp_norm",
@@ -19,12 +17,87 @@
         "pyro_target_center_norm",
         "furnace_target_center_norm",
         "progress",
-        "projected_recovery",
-        "running_flag"
+        "waste_ratio",
+        "pyro_trend_norm"
       ],
-      "onnx": "yield_predictor.onnx"
+      "n_features": 10,
+      "artifact_joblib": "yield.joblib",
+      "joblib_sha256": "811ba6aabf34812c212a72b4342cd3974f6898583d73f95f60cdfd4065293ff9",
+      "onnx_filename_planned": "yield_predictor.onnx",
+      "training_algorithm": "GradientBoostingRegressor",
+      "benchmark_metrics": {
+        "train": {
+          "mae": 0.007758153688269622,
+          "rmse": 0.009765019977793324,
+          "r2": 0.5734058212563571
+        },
+        "validation": {
+          "mae": 0.008378334112437819,
+          "rmse": 0.01061071137949005,
+          "r2": 0.4864868265001985
+        },
+        "test": {
+          "mae": 0.008480740394402811,
+          "rmse": 0.010434742273612527,
+          "r2": 0.5435662416612561
+        }
+      },
+      "onnx_verified": true,
+      "production_ready": false,
+      "onnx_sha256": "9e980e53d44b4123770692bf2a90f671c92764bf0389797d52c60511ff0330fa",
+      "onnx_outputs": [
+        "variable"
+      ]
+    },
+    "quality": {
+      "task": "regression",
+      "target": "performance_score",
+      "output_unit": "predicted next-session relative production performance score 0-100",
+      "features": [
+        "input_mass_norm",
+        "pyro_temp_norm",
+        "furnace_temp_norm",
+        "pyro_setpoint_quality",
+        "furnace_setpoint_quality",
+        "last_output_ratio",
+        "rolling_output_ratio",
+        "rolling_output_cv",
+        "decline_streak_norm",
+        "history_count_norm"
+      ],
+      "n_features": 10,
+      "artifact_joblib": "quality.joblib",
+      "joblib_sha256": "189afbf465073a42b977f4ecd52c99e45271ce64cc5227b4b288a828e6d062e1",
+      "onnx_filename_planned": "quality_predictor.onnx",
+      "training_algorithm": "GradientBoostingRegressor",
+      "benchmark_metrics": {
+        "train": {
+          "mae": 2.3312790749257686,
+          "rmse": 3.2833946501985785,
+          "r2": 0.9468430196070344
+        },
+        "validation": {
+          "mae": 2.35272187344522,
+          "rmse": 2.969460857642487,
+          "r2": 0.8434770429060379
+        },
+        "test": {
+          "mae": 2.646771885317701,
+          "rmse": 3.437025926358021,
+          "r2": 0.8679946543319639
+        }
+      },
+      "onnx_verified": true,
+      "production_ready": false,
+      "onnx_sha256": "05be0b10fbc45c0948c529dd1e04c087b5320c250200f12d1ff5707bd4c9dbf3",
+      "onnx_outputs": [
+        "variable"
+      ]
     },
     "feeder": {
+      "task": "classification",
+      "target": "feeder_label",
+      "output_unit": "synthetic reference recommendation probability",
       "features": [
         "pyro_error_band_norm",
         "pyro_headroom_low_norm",
@@ -36,9 +109,172 @@
         "gas_flag",
         "running_flag"
       ],
-      "onnx": "feeder_policy.onnx"
+      "n_features": 9,
+      "artifact_joblib": "feeder_v21.joblib",
+      "joblib_sha256": "d60adb767a5b2c2b9c009ba28e54307bfbf51ac71d2612e8aefc6ed375651e4f",
+      "onnx_filename_planned": "feeder_policy_v21.onnx",
+      "training_algorithm": "GradientBoosting_depth1",
+      "benchmark_metrics": {
+        "validation": {
+          "threshold": 0.41,
+          "macro_f2": 0.623059866962306,
+          "macro_f1": 0.6190149197827579,
+          "positive_f2": 0.6363636363636364,
+          "positive_f1": 0.5903614457831325,
+          "precision_positive": 0.5268817204301075,
+          "recall_positive": 0.6712328767123288,
+          "precision_macro": 0.6247125365156319,
+          "recall_macro": 0.6290436684031128,
+          "balanced_accuracy": 0.6290436684031128,
+          "accuracy": 0.6211699164345403,
+          "support_positive": 146,
+          "support_negative": 213,
+          "confusion_matrix_labels_0_1": [
+            [
+              125,
+              88
+            ],
+            [
+              48,
+              98
+            ]
+          ]
+        },
+        "test": {
+          "threshold": 0.41,
+          "macro_f2": 0.5655360735843633,
+          "macro_f1": 0.562610229276896,
+          "positive_f2": 0.54421768707483,
+          "positive_f1": 0.5079365079365079,
+          "precision_positive": 0.45714285714285713,
+          "recall_positive": 0.5714285714285714,
+          "precision_macro": 0.5664092664092664,
+          "recall_macro": 0.5698051948051948,
+          "balanced_accuracy": 0.5698051948051948,
+          "accuracy": 0.5694444444444444,
+          "support_positive": 140,
+          "support_negative": 220,
+          "confusion_matrix_labels_0_1": [
+            [
+              125,
+              95
+            ],
+            [
+              60,
+              80
+            ]
+          ]
+        }
+      },
+      "onnx_verified": true,
+      "production_ready": false,
+      "model_variant": "Feeder-v2.1-validation-tuned-macro-F2",
+      "feature_names": [
+        "pyro_error_band_norm",
+        "pyro_headroom_low_norm",
+        "furnace_error_band_norm",
+        "furnace_headroom_low_norm",
+        "waste_ratio",
+        "pyro_trend_norm",
+        "furnace_trend_norm",
+        "gas_flag",
+        "running_flag"
+      ],
+      "decision_threshold": 0.41,
+      "decision_threshold_selection": "validation-only macro-F2 with positive precision >= 0.45",
+      "validation_metrics_v21": {
+        "threshold": 0.41,
+        "macro_f2": 0.623059866962306,
+        "macro_f1": 0.6190149197827579,
+        "positive_f2": 0.6363636363636364,
+        "positive_f1": 0.5903614457831325,
+        "precision_positive": 0.5268817204301075,
+        "recall_positive": 0.6712328767123288,
+        "precision_macro": 0.6247125365156319,
+        "recall_macro": 0.6290436684031128,
+        "balanced_accuracy": 0.6290436684031128,
+        "accuracy": 0.6211699164345403,
+        "support_positive": 146,
+        "support_negative": 213,
+        "confusion_matrix_labels_0_1": [
+          [
+            125,
+            88
+          ],
+          [
+            48,
+            98
+          ]
+        ]
+      },
+      "test_metrics_v21": {
+        "threshold": 0.41,
+        "macro_f2": 0.5655360735843633,
+        "macro_f1": 0.562610229276896,
+        "positive_f2": 0.54421768707483,
+        "positive_f1": 0.5079365079365079,
+        "precision_positive": 0.45714285714285713,
+        "recall_positive": 0.5714285714285714,
+        "precision_macro": 0.5664092664092664,
+        "recall_macro": 0.5698051948051948,
+        "balanced_accuracy": 0.5698051948051948,
+        "accuracy": 0.5694444444444444,
+        "support_positive": 140,
+        "support_negative": 220,
+        "confusion_matrix_labels_0_1": [
+          [
+            125,
+            95
+          ],
+          [
+            60,
+            80
+          ]
+        ]
+      },
+      "baseline_original_model_test_threshold_0_5": {
+        "threshold": 0.5,
+        "macro_f2": 0.4743028977583379,
+        "macro_f1": 0.45999999999999996,
+        "positive_f2": 0.1774193548387097,
+        "positive_f1": 0.22,
+        "precision_positive": 0.36666666666666664,
+        "recall_positive": 0.15714285714285714,
+        "precision_macro": 0.4866666666666667,
+        "recall_macro": 0.4922077922077922,
+        "balanced_accuracy": 0.4922077922077922,
+        "accuracy": 0.5666666666666667,
+        "support_positive": 140,
+        "support_negative": 220,
+        "confusion_matrix_labels_0_1": [
+          [
+            182,
+            38
+          ],
+          [
+            118,
+            22
+          ]
+        ]
+      },
+      "synthetic_test_macro_f2_bootstrap": {
+        "method": "moving_block_bootstrap",
+        "block_size": 24,
+        "replicates": 500,
+        "low_95": 0.5249036632769469,
+        "high_95": 0.6252048321061416,
+        "warning": "Exploratory interval; chronological single holdout not production validation"
+      },
+      "onnx_sha256": "544aa7161627738995f57fa5e7c6c08b4380aae8f0267db4038b97ff71ff7e0b",
+      "onnx_outputs": [
+        "label",
+        "probabilities"
+      ]
     },
-    "monthlyHealth": {
+    "monthly_health": {
+      "task": "classification",
+      "target": "health_label",
+      "output_unit": "synthetic health risk probability",
       "features": [
         "pyro_quality",
         "furnace_quality",
@@ -47,62 +283,78 @@
         "critical_rate",
         "session_count_norm"
       ],
-      "onnx": "monthly_health.onnx"
+      "n_features": 6,
+      "artifact_joblib": "monthly_health.joblib",
+      "joblib_sha256": "42540e36d343b275088a60f0da533f6dbfbea55b9dcf5fa7d1035b3977d85cbb",
+      "onnx_filename_planned": "monthly_health.onnx",
+      "training_algorithm": "GradientBoostingClassifier",
+      "benchmark_metrics": {
+        "train": {
+          "accuracy": 0.7756563245823389,
+          "precision": 0.9292196007259528,
+          "recall": 0.6030624263839811,
+          "f1": 0.7314285714285714,
+          "confusion_matrix": [
+            [
+              788,
+              39
+            ],
+            [
+              337,
+              512
+            ]
+          ]
+        },
+        "validation": {
+          "accuracy": 0.6545961002785515,
+          "precision": 0.46153846153846156,
+          "recall": 0.04878048780487805,
+          "f1": 0.08823529411764706,
+          "confusion_matrix": [
+            [
+              229,
+              7
+            ],
+            [
+              117,
+              6
+            ]
+          ]
+        },
+        "test": {
+          "accuracy": 0.7222222222222222,
+          "precision": 0.7485714285714286,
+          "recall": 0.7005347593582888,
+          "f1": 0.7237569060773481,
+          "confusion_matrix": [
+            [
+              129,
+              44
+            ],
+            [
+              56,
+              131
+            ]
+          ]
+        }
+      },
+      "onnx_verified": true,
+      "production_ready": false,
+      "onnx_sha256": "756d648d84d061e429ce1df46a2c95a5f3445cef88fdb3f53f4f47de082813c8",
+      "onnx_outputs": [
+        "label",
+        "probabilities"
+      ]
     }
   },
-  "metrics": {
-    "yield": {
-      "validation": {
-        "mae": 1.9675289245787972,
-        "rmse": 2.4575109964077333,
-        "r2": 0.4403663171268437
-      },
-      "test": {
-        "mae": 1.378418954156843,
-        "rmse": 1.7762452558311355,
-        "r2": 0.6272075684349869
-      }
-    },
-    "feeder": {
-      "validation": {
-        "accuracy": 0.7222222222222222,
-        "precision": 0.6444444444444445,
-        "recall": 0.7631578947368421,
-        "f1": 0.6987951807228916,
-        "threshold": 0.5
-      },
-      "test": {
-        "accuracy": 0.7888888888888889,
-        "precision": 0.7,
-        "recall": 0.8974358974358975,
-        "f1": 0.7865168539325843,
-        "threshold": 0.5
-      }
-    },
-    "monthlyHealth": {
-      "validation": {
-        "accuracy": 0.9111111111111111,
-        "precision": 0.9347826086956522,
-        "recall": 0.8958333333333334,
-        "f1": 0.9148936170212766,
-        "threshold": 0.5
-      },
-      "test": {
-        "accuracy": 0.9,
-        "precision": 0.9,
-        "recall": 0.9183673469387755,
-        "f1": 0.9090909090909091,
-        "threshold": 0.5
-      }
-    }
+  "split": "chronological_70_15_15",
+  "rows_after_history_warmup": 2395,
+  "split_rows": {
+    "train": 1676,
+    "validation": 359,
+    "test": 360
   },
-  "warning": "Synthetic dynamic-setpoint model only. Re-train and re-evaluate on real AMOR telemetry, then commission MPC coefficients before relying on AUTO for process control.",
-  "deployed_at": "2026-08-14T13:30:50.957205+00:00",
-  "evaluation_passed": true,
-  "sha256": {
-    "yield_predictor.onnx": "d002d729f5fa4990c733ba2f294c20e44c72e6a515e845227d3294872cb3dd94",
-    "feeder_policy.onnx": "415a43bbd0db954ec570c83a2c68fbc7aeec50a6255a2b6d1dd6d61f77d6c068",
-    "monthly_health.onnx": "cdf89da03c1914b85943883421ebf868517c251b64e06bc1ff8f8ceb524b4e1d"
-  },
-  "deployment_note": "Restart backend or reload AI sessions after replacing models. MPC coefficients still require commissioning on the real machine."
+  "data_caveat": "Synthetic holdout is NOT machine/production validation; real data required",
+  "timestamp_utc": "2026-10-26T22:46:47.690858+00:00",
+  "feeder_model_selection_on_validation_only": true
 }
