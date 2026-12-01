@@ -59,6 +59,9 @@ export const predictionDTO = (p) => ({
   yield_ref_l_per_kg: p.yieldRefLPerKg ?? null,
   expected_oil_l: p.expectedOilL ?? null,
   quality_score: p.qualityScore ?? null,
+  // Skor performa terukur + rasio mentah terhadap acuan tersimpan.
+  actual_performance_score: p.actualPerformanceScore ?? null,
+  output_ratio: p.outputRatio ?? null,
   ai_contract: p.aiContract ?? null,
 });
 
@@ -71,5 +74,17 @@ export const feederMovementDTO = (m) => ({
   suhu_tungku: m.suhuTungku,
   berat_sampah: m.beratSampah,
   ai_score: m.aiScore,
+  // Snapshot konteks (kontrak fitur Feeder Policy) untuk audit & pelatihan.
+  pirolisis_setpoint: m.pirolisisSetpointBawah != null && m.pirolisisSetpointAtas != null
+    ? { bawah: m.pirolisisSetpointBawah, atas: m.pirolisisSetpointAtas }
+    : null,
+  tungku_setpoint: m.tungkuSetpointBawah != null && m.tungkuSetpointAtas != null
+    ? { bawah: m.tungkuSetpointBawah, atas: m.tungkuSetpointAtas }
+    : null,
+  pyro_trend_c_per_min: m.pyroTrendCPerMin ?? null,
+  furnace_trend_c_per_min: m.furnaceTrendCPerMin ?? null,
+  waste_ratio: m.wasteRatio ?? null,
+  status_gas: m.statusGas ?? null,
+  status_sistem: m.statusSistem ?? null,
   created_at: m.createdAt,
 });

@@ -5,6 +5,7 @@ import { asyncHandler } from '../middleware/error.js';
 import { predictionDTO } from '../lib/serializers.js';
 import { aiContract, predictQualityScore, predictYieldReference } from '../services/aiEngine.js';
 import { buildQualityHistory } from '../services/qualityHistory.js';
+import { OIL_L_PER_KG, performanceScore } from '../services/outputReference.js';
 
 const router = Router();
 
@@ -17,7 +18,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const rows = await prisma.prediction.findMany({ orderBy: { id: 'desc' }, take: 20 });
 
-    const missing = rows.filter((row) => row.yieldRefLPerKg == null || row.qualityScore == null);
+    const missing = rows.filter((row) => row.yieldRefLPerKg == null || row.qualityScore == null || row.actualPerformanceScore == null);
     if (missing.length) {
       const sessionIds = [...new Set(missing.map((row) => row.sessionId))];
       const logs = await prisma.productionLog.findMany({ where: { sessionId: { in: sessionIds } } });
@@ -57,10 +58,16 @@ router.get(
         });
 
         if (ref.refLPerKg == null && quality.score == null) continue;
+        // Skor performa terukur dibandingkan dengan acuan tersimpan (laporan: 100 x min(1, aktual/acuan)).
+        const refL = ref.expectedOilL ?? row.expectedOilL;
+        const oilKg = Number(log.beratMinyakTotal);
+        const ratio = refL > 0 && Number.isFinite(oilKg) ? (oilKg * OIL_L_PER_KG) / refL : null;
         const data = {
           yieldRefLPerKg: ref.refLPerKg,
           expectedOilL: ref.expectedOilL,
           qualityScore: quality.score,
+          outputRatio: ratio == null ? null : Number(ratio.toFixed(4)),
+          actualPerformanceScore: performanceScore(ratio),
           aiContract: aiContract(),
         };
         await prisma.prediction.update({ where: { id: row.id }, data });

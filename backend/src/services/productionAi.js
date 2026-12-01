@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js';
 import { aiContract, predictQualityScore, predictYieldReference } from './aiEngine.js';
 import { buildQualityHistory } from './qualityHistory.js';
+import { OIL_L_PER_KG, performanceScore } from './outputReference.js';
 import { hitungAlert, statusDariAlert, DEFAULT_SETPOINTS } from '../lib/thresholds.js';
 import { evaluateMonthlyHealth, currentMonthKey } from './monthlyHealth.js';
 
@@ -65,12 +66,18 @@ export async function upsertPrediction({
     if (engine === 'live') engine = q.engine;
   }
 
+  // Skor performa TERUKUR dari acuan yang baru saja disimpan (laporan: 100 x min(1, aktual/acuan)).
+  const oilKg = Number(outputKg);
+  const ratio = oilL > 0 && Number.isFinite(oilKg) ? (oilKg * OIL_L_PER_KG) / oilL : null;
+
   const existing = await prisma.prediction.findFirst({ where: { sessionId }, orderBy: { id: 'desc' } });
   const data = {
     actualYield: Number(actualYield),
     yieldRefLPerKg: refLPerKg,
     expectedOilL: oilL,
     qualityScore: quality,
+    outputRatio: ratio == null ? null : Number(ratio.toFixed(4)),
+    actualPerformanceScore: performanceScore(ratio),
     aiContract: aiContract(),
   };
   const row = existing
