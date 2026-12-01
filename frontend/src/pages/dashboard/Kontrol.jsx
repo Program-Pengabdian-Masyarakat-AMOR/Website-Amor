@@ -10,10 +10,18 @@ import { getSocket } from '../../services/socket';
 
 const svg = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' };
 const AI_MODES = [
-  { key: 'off', label: 'OFF', desc: 'AI feeder tidak melakukan inferensi/gerak otomatis.' },
-  { key: 'observe', label: 'OBSERVE', desc: 'ONNX + lightweight MPC menghitung rekomendasi dinamis tanpa menulis aktuator.' },
-  { key: 'auto', label: 'AUTO', desc: 'ONNX + MPC dapat memilih durasi pulse feeder setelah seluruh guard aman.' },
+  { key: 'off', label: 'OFF', desc: 'AI feeder tidak melakukan inferensi maupun rekomendasi.' },
+  { key: 'observe', label: 'OBSERVE', desc: 'ONNX + lightweight MPC menghitung rekomendasi untuk operator, tanpa menulis aktuator.' },
+  { key: 'auto', label: 'AUTO', desc: 'Menggerakkan feeder fisik. Terkunci sampai model divalidasi pada mesin nyata.' },
 ];
+
+// Empat tingkat rekomendasi kontrak AI v2 (lihat AI-V2-KONTRAK.md).
+const REKOMENDASI = {
+  MONITOR: { label: 'MONITOR', cls: 'bg-permukaan-2 text-tinta-60 border-border', desc: 'Tidak ada indikasi perlu menambah bahan baku.' },
+  REVIEW: { label: 'REVIEW', cls: 'bg-warning-bg text-warning-teks border-[#ECD7A6]', desc: 'Layak diperiksa operator sebelum menambah bahan baku.' },
+  PRIORITY_REVIEW: { label: 'PRIORITY REVIEW', cls: 'bg-amber-lembut text-amber-teks border-[#EAC9AE]', desc: 'Model menyarankan penambahan bahan baku — periksa dan putuskan.' },
+  INHIBITED: { label: 'INHIBITED', cls: 'bg-critical-bg text-critical-teks border-[#ECC4BD]', desc: 'Rekomendasi ditahan: guard keselamatan, data, atau model tidak memungkinkan.' },
+};
 
 // Halaman Kontrol: nilai yang dikirim Web → IoT (Firebase node input, key datar).
 export default function Kontrol() {
@@ -144,6 +152,11 @@ export default function Kontrol() {
       return;
     }
     if (next === 'auto') {
+      // Kontrak v2: model feeder adalah decision support; AUTO dikunci di backend.
+      if (aiFeeder?.auto_locked) {
+        toast(aiFeeder.auto_lock_reason || 'Mode AUTO terkunci sampai model divalidasi pada mesin nyata.');
+        return;
+      }
       if (aiFeeder?.model_envelope?.valid === false) {
         toast(aiFeeder.model_envelope.issue || 'Setpoint berada di luar envelope model AUTO.');
         return;
@@ -231,7 +244,7 @@ export default function Kontrol() {
                         <button
                           key={m.key}
                           type="button"
-                          disabled={switchingAi || (role !== 'operator' && !active)}
+                          disabled={switchingAi || (role !== 'operator' && !active) || (auto && aiFeeder?.auto_locked)}
                           onClick={() => requestAiMode(m.key)}
                           className={`text-left border rounded-md px-4 py-[14px] transition disabled:opacity-55 ${
                             active
@@ -241,15 +254,28 @@ export default function Kontrol() {
                               : 'border-border bg-permukaan hover:border-border-kuat'
                           }`}
                         >
-                          <div className={`text-[13px] font-bold tracking-[.06em] ${active && auto ? 'text-critical-teks' : active ? 'text-olive' : 'text-tinta'}`}>{m.label}</div>
+                          <div className={`text-[13px] font-bold tracking-[.06em] flex items-center gap-[6px] ${active && auto ? 'text-critical-teks' : active ? 'text-olive' : 'text-tinta'}`}>
+                            {m.label}
+                            {auto && aiFeeder?.auto_locked && (
+                              <svg viewBox="0 0 24 24" className="w-[13px] h-[13px] text-tinta-40" {...svg} strokeWidth="2" aria-label="terkunci">
+                                <rect x="4" y="11" width="16" height="9" rx="2" />
+                                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                              </svg>
+                            )}
+                          </div>
                           <div className="text-[12.5px] leading-[1.45] text-tinta-60 mt-1">{m.desc}</div>
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="mt-4 text-[12.5px] text-tinta-60 leading-[1.6]">
-                    <b>Guard AUTO:</b> mesin harus running, gas tidak terdeteksi, suhu berada di pita user sekaligus batas hardware,
+                  {aiFeeder?.auto_locked && (
+                    <div className="mt-4 text-[12.5px] leading-[1.55] text-critical-teks bg-critical-bg border border-[#ECC4BD] rounded-md px-3 py-2">
+                      <b>AUTO terkunci.</b> {aiFeeder.auto_lock_reason}
+                    </div>
+                  )}
+                  <div className="mt-3 text-[12.5px] text-tinta-60 leading-[1.6]">
+                    <b>Guard AUTO (bila dibuka):</b> mesin harus running, gas tidak terdeteksi, suhu berada di pita user sekaligus batas hardware,
                     setpoint masih berada dalam envelope model, cooldown selesai, dan tidak ada manual override.
                     ONNX memberi probabilitas feed; lightweight MPC memproyeksikan tren suhu lalu memilih HOLD, ½ pulse, atau full pulse.
                   </div>
@@ -285,10 +311,16 @@ function AiDecisionPanel({ ai }) {
   const f = ai?.dynamic_setpoint?.tungku;
   const mpc = d?.mpc;
   const envelope = ai?.model_envelope;
+  const rek = REKOMENDASI[d?.recommendation || ai?.recommendation];
   return (
     <div className="border border-border rounded-md bg-latar px-4 py-4">
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="text-[13px] font-semibold">Status AI feeder dinamis</div>
+        {rek && (
+          <span className={`rounded-full border px-2 py-[3px] text-[10.5px] font-bold ${rek.cls}`} title={rek.desc}>
+            {rek.label}
+          </span>
+        )}
         {envelope && (
           <span className={`rounded-full px-2 py-[3px] text-[10.5px] font-bold ${envelope.valid ? 'bg-normal-bg text-normal-teks' : 'bg-warning-bg text-warning-teks'}`}>
             {envelope.valid ? 'IN ENVELOPE' : 'OUT OF ENVELOPE'}
@@ -302,6 +334,7 @@ function AiDecisionPanel({ ai }) {
         <Metric label="Target tungku" value={f?.target != null ? `${Number(f.target).toFixed(1)} °C` : '—'} />
         <Metric label="Hard cutoff pirolisis" value={`${ai?.pyro_high_cutoff_c ?? '—'} °C`} />
         <Metric label="Threshold ONNX" value={ai?.threshold != null ? Number(ai.threshold).toFixed(2) : '—'} />
+        <Metric label="Rekomendasi" value={rek?.label || '—'} />
         <Metric label="MPC horizon" value={ai?.mpc?.horizon_sec != null ? `${ai.mpc.horizon_sec} s` : '—'} />
         <Metric label="Pulse maksimum" value={(ai?.pulse_ms_max ?? ai?.pulse_ms) != null ? `${((ai.pulse_ms_max ?? ai.pulse_ms) / 1000).toFixed(1)} s` : '—'} />
       </div>

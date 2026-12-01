@@ -14,6 +14,13 @@ import { formatAngka, formatJam, formatTanggal } from '../../lib/format';
 const svg = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' };
 const POLL_MS = 15000;
 
+const MODEL_LABEL = {
+  yield: 'Yield · acuan L/kg',
+  quality: 'Quality · skor 0–100',
+  feeder: 'Feeder · rekomendasi',
+  monthlyHealth: 'Monthly health · risiko',
+};
+
 const sesiLabel = (id) => (id ? String(id).replace('SES-', '#') : '—');
 
 function durasi(detik) {
@@ -133,11 +140,11 @@ export default function SystemStatus() {
             {error && <p className="mt-3 text-[13.5px] text-critical-teks">Backend tidak merespons: {error.message}</p>}
             {status && (
               <ul className="mt-3 flex flex-col gap-[6px]">
-                {status.issues.length === 0 && (
+                {!status.issues.some((i) => i.level !== 'info') && (
                   <li className="text-[13.5px] text-normal-teks">Semua layanan berjalan normal.</li>
                 )}
                 {status.issues.map((i) => (
-                  <li key={i.text} className={`text-[13.5px] flex gap-2 ${i.level === 'critical' ? 'text-critical-teks' : 'text-warning-teks'}`}>
+                  <li key={i.text} className={`text-[13.5px] flex gap-2 ${i.level === 'critical' ? 'text-critical-teks' : i.level === 'warning' ? 'text-warning-teks' : 'text-tinta-60'}`}>
                     <span aria-hidden>•</span>
                     {i.text}
                   </li>
@@ -204,11 +211,13 @@ export default function SystemStatus() {
           delay={160}
           title="AI engine (ONNX)"
           state={!ai ? null : ai.runtime === 'onnxruntime-node' && modelOk === models.length ? 'normal' : 'warning'}
-          stateLabel={!ai ? null : ai.runtime === 'onnxruntime-node' ? 'ONNX aktif' : ai.runtime === 'fallback' ? 'Fallback numerik' : 'Belum siap'}
+          stateLabel={!ai ? null : ai.runtime === 'onnxruntime-node' ? 'ONNX aktif' : ai.runtime === 'unavailable' ? 'Tidak tersedia' : 'Belum siap'}
           rows={[
             ['Model dimuat', ai ? `${modelOk} dari ${models.length}` : '—'],
-            ...models.map(([k, m]) => [`Model ${k}`, m.loaded ? 'Dimuat' : m.failure || 'Belum dimuat']),
-            ['Mode AI feeder', ai ? String(ai.feeder_mode).toUpperCase() : '—'],
+            ...models.map(([k, m]) => [MODEL_LABEL[k] || `Model ${k}`, m.loaded ? 'Dimuat' : m.failure || 'Belum dimuat']),
+            ['Kontrak model', ai?.contract || '—'],
+            ['Status rilis model', ai?.production_ready === false ? 'Benchmark sintetis — belum siap produksi' : ai?.production_ready === true ? 'Siap produksi' : '—'],
+            ['Mode AI feeder', ai ? `${String(ai.feeder_mode).toUpperCase()}${ai.auto_locked ? ' · AUTO terkunci' : ''}` : '—'],
           ]}
         />
       </div>
@@ -244,7 +253,22 @@ export default function SystemStatus() {
         </SensorCard>
         <SensorCard live tone="olive" label="Berat sampah" value={t ? formatAngka(t.berat_sampah) : '—'} unit="kg" sub={t ? `Total masuk ${formatAngka(t.berat_sampah_total)} kg` : null} icon={<><path d="M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" /><path d="M6.5 7h11l2.5 11a2 2 0 0 1-2 2.4H6a2 2 0 0 1-2-2.4z" /></>} />
         <SensorCard live label="Berat minyak" value={t ? formatAngka(t.berat_minyak) : '—'} unit="kg" icon={<path d="M12 2.5C12 2.5 5 10 5 15a7 7 0 0 0 14 0c0-5-7-12.5-7-12.5z" />} />
-        <SensorCard live label="Prediksi yield (AI)" value={t?.predicted_yield_live != null ? formatAngka(t.predicted_yield_live) : '—'} unit="%" sub="Hanya saat sesi berjalan" icon={<><path d="M3 3v18h18" /><path d="m7 14 4-4 3 3 5-6" /></>} />
+        <SensorCard
+          live
+          label="Acuan hasil (AI)"
+          value={t?.yield_ref_l_per_kg_live != null ? formatAngka(t.yield_ref_l_per_kg_live, { maximumFractionDigits: 3 }) : '—'}
+          unit="L/kg"
+          sub={t?.expected_oil_l_live != null ? `Estimasi ${formatAngka(t.expected_oil_l_live, { maximumFractionDigits: 2 })} L · hanya saat sesi berjalan` : 'Hanya saat sesi berjalan'}
+          icon={<><path d="M3 3v18h18" /><path d="m7 14 4-4 3 3 5-6" /></>}
+        />
+        <SensorCard
+          live
+          label="Skor performa (AI)"
+          value={t?.quality_score_live != null ? formatAngka(t.quality_score_live) : '—'}
+          unit="poin"
+          sub="Skala 0–100 · butuh riwayat sesi"
+          icon={<><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></>}
+        />
       </Reveal>
       <Toast {...toastProps} />
     </>

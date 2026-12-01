@@ -8,8 +8,14 @@ export const controlDefault = {
   feeder: false,
   alarm: true,
   ai_feeder: {
+    auto_locked: true,
+    auto_lock_reason:
+      'Model feeder v2.1 masih berstatus decision support (production_ready: false) dan belum divalidasi pada mesin AMOR. '
+      + 'Buka hanya setelah validasi lapangan dengan menyetel AI_FEEDER_ALLOW_AUTO=true.',
+    recommendation: 'MONITOR',
+    recommendation_levels: ['MONITOR', 'REVIEW', 'PRIORITY_REVIEW', 'INHIBITED'],
     mode: 'observe',
-    threshold: 0.62,
+    threshold: 0.41,
     eval_ms: 5000,
     pulse_ms_max: 4000,
     cooldown_ms: 20000,

@@ -126,7 +126,20 @@ export const handlers = [
         counts: { production: production.length, health: healthStatus.length, feeder: 0, members: members.length, users: users.length },
         last_production: production[0] ? { session_id: production[0].session_id, created_at: production[0].created_at } : null,
       },
-      ai: { runtime: 'fallback', runtime_failure: null, models: {}, feeder_mode: control.ai_feeder?.mode || 'off' },
+      ai: {
+        runtime: 'onnxruntime-node',
+        runtime_failure: null,
+        contract: 'AMOR-AI-v2-breaking-quality-target-and-features',
+        production_ready: false,
+        models: {
+          yield: { loaded: true, failure: null },
+          quality: { loaded: true, failure: null },
+          feeder: { loaded: true, failure: null },
+          monthlyHealth: { loaded: true, failure: null },
+        },
+        feeder_mode: control.ai_feeder?.mode || 'off',
+        auto_locked: true,
+      },
       telemetry: sensorLatest,
     })
   ),
@@ -197,8 +210,9 @@ export const handlers = [
     refreshMockAiSetpoint();
     const next = String(body.mode || '').toLowerCase();
     if (!['off', 'observe', 'auto'].includes(next)) return HttpResponse.json({ message: 'Mode tidak valid.' }, { status: 400 });
-    if (next === 'auto' && control.ai_feeder.model_envelope.valid === false) {
-      return HttpResponse.json({ message: control.ai_feeder.model_envelope.issue }, { status: 400 });
+    // Kontrak v2: AUTO terkunci (model masih decision support).
+    if (next === 'auto') {
+      return HttpResponse.json({ message: control.ai_feeder.auto_lock_reason }, { status: 423 });
     }
     control.ai_feeder.mode = next;
     return HttpResponse.json(control.ai_feeder);

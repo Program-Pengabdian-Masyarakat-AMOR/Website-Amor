@@ -7,7 +7,9 @@ module.exports = {
     'plugin:react/jsx-runtime',
     'plugin:react-hooks/recommended',
   ],
-  ignorePatterns: ['dist', '.eslintrc.cjs', 'public/mockServiceWorker.js'],
+  // dist-release = folder build rilis pada DEPLOYMENT.md; sudah di-gitignore,
+  // tetapi ESLint tidak membaca .gitignore sehingga perlu dicantumkan di sini.
+  ignorePatterns: ['dist', 'dist-release', '.eslintrc.cjs', 'public/mockServiceWorker.js'],
   parserOptions: { ecmaVersion: 'latest', sourceType: 'module' },
   settings: { react: { version: '18.2' } },
   plugins: ['react-refresh'],

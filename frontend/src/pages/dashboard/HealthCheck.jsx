@@ -152,16 +152,18 @@ export default function HealthCheck() {
     },
   ];
 
-  // Prediksi chart + statistik
-  const predData = (prediksi.data || [])
+  // Kontrak AI v2: model yield memberi acuan L/kg, model quality memberi skor performa 0-100.
+  const predRows = prediksi.data || [];
+  const predData = predRows
     .slice()
     .reverse()
-    .map((p) => ({ label: sesiLabel(p.session_id), prediksi: p.predicted_yield, aktual: p.actual_yield }));
-  const predTerbaru = prediksi.data?.[0];
-  const normalPreds = (prediksi.data || []).filter((p) => p.session_id !== 'SES-125');
-  const selisihRata = normalPreds.length
-    ? normalPreds.reduce((a, p) => a + Math.abs(p.predicted_yield - p.actual_yield), 0) / normalPreds.length
-    : 0;
+    .filter((p) => p.quality_score != null)
+    .map((p) => ({ label: sesiLabel(p.session_id), skor: p.quality_score }));
+  const predTerbaru = predRows.find((p) => p.quality_score != null || p.yield_ref_l_per_kg != null) || predRows[0];
+  const skorRows = predRows.filter((p) => p.quality_score != null);
+  const skorRata = skorRows.length
+    ? skorRows.reduce((a, p) => a + Number(p.quality_score), 0) / skorRows.length
+    : null;
 
   return (
     <>
@@ -289,11 +291,11 @@ export default function HealthCheck() {
         </div>
       </Reveal>
 
-      {/* Prediksi Yield */}
+      {/* Prediksi AI kontrak v2 */}
       <Reveal delay={90} className="card">
         <div className="card-hd flex-wrap gap-3">
           <div className="flex items-center gap-3">
-            <h3 className="text-[16px] font-semibold">Prediksi Yield</h3>
+            <h3 className="text-[16px] font-semibold">Prediksi AI · Acuan Hasil &amp; Skor Performa</h3>
             <span className="inline-flex items-center gap-[6px] text-[11px] font-bold tracking-[.05em] uppercase text-olive bg-olive-lembut border border-[#D2DCCC] rounded-full px-[10px] py-1">
               <svg viewBox="0 0 24 24" className="w-[13px] h-[13px]" {...svg} strokeWidth="2">
                 <path d="M12 2a4 4 0 0 0-4 4 4 4 0 0 0-1 7.9V18a3 3 0 0 0 6 0M12 2a4 4 0 0 1 4 4 4 4 0 0 1 1 7.9V18a3 3 0 0 1-6 0" />
@@ -301,7 +303,7 @@ export default function HealthCheck() {
               Model AI · ONNX
             </span>
           </div>
-          <span className="text-[13px] text-tinta-60">Prediksi (%) vs aktual (%) per sesi</span>
+          <span className="text-[13px] text-tinta-60">Skor performa output (0–100) per sesi</span>
         </div>
 
         {/* DISCLAIMER WAJIB */}
@@ -312,8 +314,10 @@ export default function HealthCheck() {
             <path d="M11 12h1v4h1" />
           </svg>
           <p className="text-[13px] leading-[1.55] text-warning-teks">
-            <b>Catatan penting.</b> Hasil prediksi masih <b>preliminary</b> karena model dilatih dari data simulasi.
-            Model sekarang membaca suhu absolut, pita setpoint aktif, progress, dan recovery; suhu sesi difilter dengan kombinasi mean + EWMA agar spike singkat tidak terlalu mendominasi.
+            <b>Catatan penting.</b> Model masih berstatus <b>benchmark sintetis</b> (belum divalidasi pada mesin AMOR).
+            <b> Acuan hasil</b> adalah perkiraan produksi minyak pada kondisi sehat, satuan <b>liter per kg sampah</b> —
+            bukan persen. <b>Skor performa</b> membandingkan hasil nyata terhadap acuan itu pada skala 0–100;
+            skor turun berarti performa produksi menurun dan perlu pemeriksaan proses, bukan diagnosis kerusakan mesin.
           </p>
         </div>
 
@@ -324,37 +328,40 @@ export default function HealthCheck() {
                 <div className="h-[250px] grid place-items-center text-tinta-40">Memuat prediksi…</div>
               ) : prediksi.error ? (
                 <div className="h-[250px] grid place-items-center text-critical-teks">Gagal memuat prediksi.</div>
+              ) : predData.length === 0 ? (
+                <div className="h-[250px] grid place-items-center text-tinta-40 text-center px-6">
+                  Belum ada skor performa. Skor muncul setelah ada sesi produksi baru yang selesai pada kontrak model ini.
+                </div>
               ) : (
                 <Suspense fallback={<ChartFallback height={250} />}>
                   <LineChart
                     data={predData}
                     xKey="label"
                     height={250}
-                    leftAxis={{ domain: [35, 75] }}
+                    leftAxis={{ domain: [0, 100] }}
                     lines={[
-                      { dataKey: 'aktual', name: 'Yield aktual', color: '#D9641E', unit: '%', dot: true },
-                      { dataKey: 'prediksi', name: 'Prediksi model', color: '#3A4D39', unit: '%', dash: true, dot: true },
+                      { dataKey: 'skor', name: 'Skor performa', color: '#3A4D39', unit: ' poin', dot: true },
                     ]}
                   />
                 </Suspense>
               )}
               <div className="flex gap-[18px] text-[12.5px] text-tinta-60 mt-[14px]">
-                <span className="inline-flex items-center"><i className="w-[18px] border-t-[2.5px] border-amber inline-block mr-[7px]" />Yield aktual (%)</span>
-                <span className="inline-flex items-center"><i className="w-[18px] border-t-[2.5px] border-dashed border-olive inline-block mr-[7px]" />Prediksi model (%)</span>
+                <span className="inline-flex items-center"><i className="w-[18px] border-t-[2.5px] border-olive inline-block mr-[7px]" />Skor performa (0–100)</span>
               </div>
               <p className="text-[12px] text-tinta-40 mt-[10px] leading-[1.5]">
-                Sesi <b className="text-tinta-60">#125</b> dihentikan di tengah proses (suhu melewati batas
-                aman), sehingga yield-nya jauh di bawah perkiraan dan dikecualikan dari hitungan akurasi.
+                Skor dihitung dari riwayat lima sesi yang sudah selesai sebelum sesi terkait; hasil sesi itu
+                sendiri tidak dipakai sebagai masukan model.
               </p>
             </div>
             <div className="flex flex-col gap-[14px]">
               <PredStat
-                label={`Prediksi sesi ${sesiLabel(predTerbaru?.session_id)}`}
-                value={formatAngka(predTerbaru?.predicted_yield)}
-                unit="%"
+                label={`Acuan hasil sesi ${sesiLabel(predTerbaru?.session_id)}`}
+                value={formatAngka(predTerbaru?.yield_ref_l_per_kg, { maximumFractionDigits: 3 })}
+                unit="L/kg"
               />
-              <PredStat label="Aktual" value={formatAngka(predTerbaru?.actual_yield)} unit="%" />
-              <PredStat label="Rata-rata selisih · sesi normal" value={`±${formatAngka(selisihRata)}`} unit="poin" accent />
+              <PredStat label="Estimasi minyak" value={formatAngka(predTerbaru?.expected_oil_l, { maximumFractionDigits: 2 })} unit="L" />
+              <PredStat label="Skor performa" value={formatAngka(predTerbaru?.quality_score)} unit="poin" />
+              <PredStat label="Rata-rata skor tercatat" value={formatAngka(skorRata)} unit="poin" accent />
             </div>
           </div>
         </div>
