@@ -13,6 +13,7 @@ import Members from './pages/dashboard/Members';
 import Sales from './pages/dashboard/Sales';
 import SystemStatus from './pages/dashboard/SystemStatus';
 import Rekap from './pages/dashboard/Rekap';
+import Training from './pages/dashboard/Training';
 import ManagementHome from './pages/dashboard/ManagementHome';
 import KontenPublik from './pages/dashboard/KontenPublik';
 import NotFound from './pages/NotFound';
@@ -49,6 +50,7 @@ export default function App() {
         {/* Admin */}
         <Route path="health" element={only(['admin'], <HealthCheck />)} />
         <Route path="rekap" element={only(['admin'], <Rekap />)} />
+        <Route path="training" element={only(['admin'], <Training />)} />
         <Route path="members" element={only(['admin'], <Members />)} />
 
         {/* Operator */}

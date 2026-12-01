@@ -144,6 +144,43 @@ export const handlers = [
     })
   ),
 
+  // GET /api/training/status (admin)
+  http.get(`${BASE}/training/status`, () =>
+    HttpResponse.json({
+      enabled: true,
+      running: false,
+      auto_promote: false,
+      minimum_rows: { yield: 300, quality: 300, feeder: 200, monthly_health: 60 },
+      trainer: { command: 'python ai/train.py', script: 'ai/train.py', script_exists: true, note: 'Skrip trainer ditemukan.' },
+      model_dir: 'backend/models',
+      work_dir: 'backend/.training',
+      active_contract: 'AMOR-AI-v2-breaking-quality-target-and-features',
+      active_models: { yield: true, quality: true, feeder: true, monthlyHealth: true },
+      readiness: {
+        ready: false,
+        ready_models: [],
+        totals: { sessions: production.length, manualFeederEvents: 0 },
+        checked_at: new Date().toISOString(),
+        gaps: ['Label Monthly Health belum tersedia: riwayat gangguan/perawatan mesin belum dicatat sistem.'],
+        models: {
+          yield: { rows: 2, labeled: 2, minimum: 300, ready: false, split: { train: 1, validation: 0, test: 1 }, features: new Array(10).fill('f'), target: 'healthy_reference_l_per_kg', label_definition: 'Minyak aktual per kg input pada sesi sehat (definisi sementara).' },
+          quality: { rows: 3, labeled: 3, minimum: 300, ready: false, split: { train: 2, validation: 0, test: 1 }, features: new Array(10).fill('f'), target: 'performance_score', label_definition: 'Skor performa terukur 100 x min(1, aktual/acuan).' },
+          feeder: { rows: 0, labeled: 0, minimum: 200, ready: false, split: { train: 0, validation: 0, test: 0 }, features: new Array(9).fill('f'), target: 'feeder_label', label_definition: 'Keputusan operator terverifikasi (source = manual).' },
+          monthly_health: { rows: 3, labeled: 0, minimum: 60, ready: false, split: { train: 0, validation: 0, test: 0 }, features: new Array(6).fill('f'), target: 'health_label', label_definition: 'BELUM TERSEDIA: butuh riwayat gangguan mesin.' },
+        },
+      },
+      runs: [
+        { id: 1, started_at: new Date().toISOString(), finished_at: new Date().toISOString(), status: 'blocked', trigger: 'manual', actor: 'admin', rows: 5, promoted: false, contract: 'AMOR-AI-v2-breaking-quality-target-and-features', message: 'Data belum cukup untuk melatih model.', metrics: null },
+      ],
+    })
+  ),
+  http.post(`${BASE}/training/run`, () =>
+    HttpResponse.json({ status: 'blocked', message: 'Data belum cukup untuk melatih model (mock).', promoted: false })
+  ),
+  http.post(`${BASE}/training/dataset`, () =>
+    HttpResponse.json({ dir: 'backend/.training/dataset-mock', meta: { files: {} } })
+  ),
+
   // GET /api/recap/:jenis?dari&sampai (admin)
   http.get(`${BASE}/recap/:jenis`, ({ params, request }) => {
     const url = new URL(request.url);

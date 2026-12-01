@@ -28,6 +28,7 @@ export const NAV = {
     { to: '/dashboard', label: 'Status Sistem', icon: 'dashboard', end: true },
     { to: '/dashboard/health', label: 'Health Check', icon: 'health' },
     { to: '/dashboard/rekap', label: 'Data & Rekap', icon: 'rekap' },
+    { to: '/dashboard/training', label: 'Training Model', icon: 'training' },
     { to: '/dashboard/members', label: 'Anggota', icon: 'members' },
   ],
   operator: [

@@ -60,6 +60,15 @@ const icons = {
       <path d="M18 15v6M15 18l3 3 3-3" />
     </svg>
   ),
+  training: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3v4" />
+      <rect x="7" y="7" width="10" height="7" rx="2" />
+      <path d="M9 14v3M15 14v3" />
+      <path d="M5 21h14" />
+      <path d="M10 10.5h.01M14 10.5h.01" />
+    </svg>
+  ),
   konten: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="4" width="18" height="16" rx="2" />
