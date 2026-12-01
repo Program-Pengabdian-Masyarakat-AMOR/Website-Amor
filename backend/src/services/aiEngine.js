@@ -276,6 +276,20 @@ export function bandQuality(value, band, fallback) {
  * 3 kepatuhan pirolisis terhadap pita setpoint aktif
  * 4 kepatuhan tungku terhadap pita setpoint aktif
  */
+/**
+ * waste_ratio: proporsi bahan/sampah yang menjadi input proses.
+ * Sumber menurut laporan = catatan komposisi operator (`composition`).
+ * Tanpa data itu, backend memakai proksi sisa bahan baku ÷ total masuk (`proxy-sisa-bahan`).
+ */
+function resolveWasteRatio({ wasteRatio, wasteKg, inputKg }) {
+  const given = Number(wasteRatio);
+  if (Number.isFinite(given) && given >= 0 && given <= 1) {
+    return { value: clamp(given, 0, 1), source: 'composition' };
+  }
+  const total = Math.max(1, finite(inputKg) || finite(wasteKg) || 1);
+  return { value: clamp(finite(wasteKg) / total, 0, 1), source: 'proxy-sisa-bahan' };
+}
+
 function processFeatures({ inputKg, pyroC, furnaceC, pyroBand, furnaceBand }) {
   const input = Math.max(0, finite(inputKg));
   const pyro = finite(pyroC);
@@ -295,11 +309,17 @@ function processFeatures({ inputKg, pyroC, furnaceC, pyroBand, furnaceBand }) {
  * (lihat laporan BAB III, subbab Yield Prediction).
  *
  * Fitur 5..9: pusat pita pirolisis vs 400 °C, pusat pita tungku vs 800 °C,
- * progres proses vs 90 menit, rasio sisa bahan baku, dan tren suhu pirolisis.
+ * progres proses vs 90 menit, waste_ratio, dan tren suhu pirolisis.
+ *
+ * waste_ratio menurut laporan bersumber dari catatan komposisi bahan baku oleh
+ * operator. Bila `wasteRatio` dipasok (0..1), nilai itu dipakai apa adanya; bila
+ * tidak ada, backend memakai proksi sisa bahan baku ÷ total masuk dan hal ini
+ * dicatat sebagai celah data di AI-V2-KONTRAK.md.
  */
 export async function predictYieldReference({
   inputKg,
   wasteKg,
+  wasteRatio,
   pyroC,
   furnaceC,
   pyroBand = DEFAULT_AI_BANDS.pirolisis,
@@ -312,14 +332,14 @@ export async function predictYieldReference({
   const fBand = normalizeBand(furnaceBand, DEFAULT_AI_BANDS.tungku);
   const elapsedMin = Math.max(0, finite(elapsedMs) / 60000);
   const progress = clamp(elapsedMin / 90, 0.05, 1.5);
-  const total = Math.max(1, input || finite(wasteKg) || 1);
+  const ratio = resolveWasteRatio({ wasteRatio, wasteKg, inputKg: input });
 
   const features = [
     ...processFeatures({ inputKg: input, pyroC, furnaceC, pyroBand: pBand, furnaceBand: fBand }),
     clamp((bandCenter(pBand) - 400) / 100, -1.5, 1.5),
     clamp((bandCenter(fBand) - 800) / 200, -1.5, 1.5),
     progress,
-    clamp(finite(wasteKg) / total, 0, 1),
+    ratio.value,
     clamp(finite(pyroTrendCPerMin) / 5, -2, 2),
   ];
 
@@ -331,7 +351,7 @@ export async function predictYieldReference({
     engine: out.engine,
     reason: out.reason,
     features,
-    context: { pyro_band: pBand, furnace_band: fBand },
+    context: { pyro_band: pBand, furnace_band: fBand, waste_ratio_source: ratio.source },
   };
 }
 
@@ -383,6 +403,7 @@ export async function scoreFeeder({
   pyroBand = DEFAULT_AI_BANDS.pirolisis,
   furnaceBand = DEFAULT_AI_BANDS.tungku,
   wasteKg,
+  wasteRatio,
   inputKg,
   pyroTrendCPerMin = 0,
   furnaceTrendCPerMin = 0,
@@ -397,14 +418,14 @@ export async function scoreFeeder({
   const fCenter = bandCenter(fBand);
   const pHalf = Math.max((pBand.atas - pBand.bawah) / 2, 5);
   const fHalf = Math.max((fBand.atas - fBand.bawah) / 2, 5);
-  const total = Math.max(1, finite(inputKg) || finite(wasteKg) || 1);
+  const ratio = resolveWasteRatio({ wasteRatio, wasteKg, inputKg });
 
   const features = [
     clamp((pCenter - pyro) / pHalf, -2.5, 2.5),
     clamp((pyro - pBand.bawah) / pHalf, -2.5, 3),
     clamp((fCenter - furnace) / fHalf, -2.5, 2.5),
     clamp((furnace - fBand.bawah) / fHalf, -2.5, 3),
-    clamp(finite(wasteKg) / total, 0, 1),
+    ratio.value,
     clamp(finite(pyroTrendCPerMin) / 5, -2, 2),
     clamp(finite(furnaceTrendCPerMin) / 10, -2, 2),
     gas === true ? 1 : 0,
@@ -421,6 +442,7 @@ export async function scoreFeeder({
     context: {
       pyro_band: pBand,
       furnace_band: fBand,
+      waste_ratio_source: ratio.source,
       pyro_trend_c_per_min: finite(pyroTrendCPerMin),
       furnace_trend_c_per_min: finite(furnaceTrendCPerMin),
     },
@@ -468,6 +490,26 @@ export function getAiEngineStatus() {
     runtimeFailure: failures.get('runtime') || null,
     manifest: man,
   };
+}
+
+/**
+ * Lepas semua InferenceSession + cache manifest agar berkas model yang baru
+ * dipromosikan dipakai tanpa merestart proses. Dipanggil training automation.
+ */
+export async function reloadAiModels() {
+  for (const [, session] of sessions) {
+    try {
+      await session.release?.();
+    } catch {
+      // Sesi lama yang gagal dilepas tetap dibuang dari cache di bawah.
+    }
+  }
+  sessions.clear();
+  sessionPromises.clear();
+  failures.clear();
+  manifestCache = null;
+  console.log('[ai] cache model dilepas; berkas akan dimuat ulang saat inferensi berikutnya.');
+  return warmupAiEngine();
 }
 
 export async function warmupAiEngine() {
