@@ -1,7 +1,15 @@
 import { prisma } from '../lib/prisma.js';
 import { bandQuality, getAiEngineStatus, scoreMonthlyHealth } from './aiEngine.js';
 import { DEFAULT_SETPOINTS } from '../lib/thresholds.js';
-import { HISTORY_WINDOW, loadSessionsWithRatio, resolveReference, summarizeRatios, oilFactor } from './outputReference.js';
+import {
+  HISTORY_WINDOW,
+  loadAuditedReferences,
+  loadSessionsWithRatio,
+  oilFactor,
+  pickAuditedReference,
+  resolveReference,
+  summarizeRatios,
+} from './outputReference.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number(v) || 0));
 
@@ -114,11 +122,18 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
   let windowSessions;
   if (aggregation === 'calendar_month') {
     const factor = oilFactor();
-    const preds = await prisma.prediction.findMany({ where: { sessionId: { in: sessionIds } }, orderBy: { id: 'asc' } });
+    const [preds, references] = await Promise.all([
+      prisma.prediction.findMany({ where: { sessionId: { in: sessionIds } }, orderBy: { id: 'asc' } }),
+      loadAuditedReferences(),
+    ]);
     const predBy = new Map(preds.map((p) => [p.sessionId, p]));
     windowSessions = [];
     for (const log of [...logs].reverse()) {
-      const { liters, source } = await resolveReference(log, predBy.get(log.sessionId));
+      const { liters, source } = await resolveReference(
+        log,
+        predBy.get(log.sessionId),
+        pickAuditedReference(references, log.createdAt)
+      );
       const oilKg = Number(log.beratMinyakTotal) || 0;
       const ratio = liters && liters > 0 ? (oilKg * factor) / liters : null;
       windowSessions.push({

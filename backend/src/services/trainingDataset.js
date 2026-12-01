@@ -9,7 +9,14 @@ import {
   bandQuality,
   measurementBasis,
 } from './aiEngine.js';
-import { DECLINE_RATIO_THRESHOLD, oilFactor, performanceScore, resolveReference } from './outputReference.js';
+import {
+  DECLINE_RATIO_THRESHOLD,
+  loadAuditedReferences,
+  oilFactor,
+  performanceScore,
+  pickAuditedReference,
+  resolveReference,
+} from './outputReference.js';
 import { allFaultsForLabeling, faultLabel, labelingReady } from './machineFaults.js';
 
 // Pembangun dataset pelatihan dari data produksi NYATA.
@@ -115,12 +122,13 @@ function isHealthySession(log, health, pBand, fBand) {
  * Mengembalikan baris per model + ringkasan kesiapan, tanpa menulis berkas.
  */
 export async function buildTrainingFrames() {
-  const [logs, healthRows, predictions, movements, faults] = await Promise.all([
+  const [logs, healthRows, predictions, movements, faults, references] = await Promise.all([
     prisma.productionLog.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     prisma.healthStatus.findMany(),
     prisma.prediction.findMany({ orderBy: { id: 'asc' } }),
     prisma.feederMovement.findMany({ where: { source: 'manual' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     allFaultsForLabeling(),
+    loadAuditedReferences(),
   ]);
 
   const healthBy = new Map(healthRows.map((h) => [h.sessionId, h]));
@@ -132,7 +140,11 @@ export async function buildTrainingFrames() {
   const ratioCache = new Map();
   const refCache = new Map();
   for (const log of logs) {
-    const { liters, source } = await resolveReference(log, predBy.get(log.sessionId));
+    const { liters, source } = await resolveReference(
+      log,
+      predBy.get(log.sessionId),
+      pickAuditedReference(references, log.createdAt)
+    );
     const oilKg = finite(log.beratMinyakTotal);
     refCache.set(log.sessionId, { liters, source });
     ratioCache.set(log.sessionId, liters && liters > 0 ? (oilKg * factor) / liters : null);

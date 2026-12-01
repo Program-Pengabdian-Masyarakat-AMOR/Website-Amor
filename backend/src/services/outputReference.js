@@ -48,6 +48,21 @@ function bandOf(low, high, fallback) {
   return Number.isFinite(b) && Number.isFinite(a) && a > b ? { bawah: b, atas: a } : { ...fallback };
 }
 
+/**
+ * Semua acuan yang ditetapkan tim, urut dari terbaru.
+ * Dipakai saat memproses BANYAK sesi sekaligus agar tidak query per sesi.
+ */
+export async function loadAuditedReferences() {
+  return prisma.outputReference.findMany({ orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] });
+}
+
+/** Pilih acuan yang berlaku pada satu waktu dari daftar yang sudah dimuat. */
+export function pickAuditedReference(references, when) {
+  if (!references?.length) return null;
+  const t = (when instanceof Date ? when : new Date(when)).getTime();
+  return references.find((r) => new Date(r.effectiveFrom).getTime() <= t) || null;
+}
+
 /** Acuan yang ditetapkan tim dan berlaku pada waktu tertentu (null bila belum ada). */
 export async function auditedReferenceAt(when = new Date()) {
   const row = await prisma.outputReference.findFirst({
@@ -124,13 +139,14 @@ export async function loadSessionsWithRatio({
     ...(excludeSessionId && { sessionId: { not: excludeSessionId } }),
   };
 
-  const [logs, total] = await Promise.all([
+  const [logs, total, references] = await Promise.all([
     prisma.productionLog.findMany({
       where,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take,
     }),
     prisma.productionLog.count({ where }),
+    loadAuditedReferences(),
   ]);
   if (logs.length === 0) return { sessions: [], total };
 
@@ -143,7 +159,11 @@ export async function loadSessionsWithRatio({
 
   const sessions = [];
   for (const log of logs) {
-    const { liters, source } = await resolveReference(log, storedBy.get(log.sessionId));
+    const { liters, source } = await resolveReference(
+      log,
+      storedBy.get(log.sessionId),
+      pickAuditedReference(references, log.createdAt)
+    );
     const oilKg = Number(log.beratMinyakTotal) || 0;
     const ratio = liters && liters > 0 ? (oilKg * factor) / liters : null;
     sessions.push({
