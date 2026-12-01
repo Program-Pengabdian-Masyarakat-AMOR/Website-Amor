@@ -52,8 +52,14 @@ export const healthDTO = (h) => ({
 export const predictionDTO = (p) => ({
   id: p.id,
   session_id: p.sessionId,
+  // Kontrak v1 (persen) — hanya terisi pada baris lama.
   predicted_yield: p.predictedYield,
   actual_yield: p.actualYield,
+  // Kontrak AI v2.
+  yield_ref_l_per_kg: p.yieldRefLPerKg ?? null,
+  expected_oil_l: p.expectedOilL ?? null,
+  quality_score: p.qualityScore ?? null,
+  ai_contract: p.aiContract ?? null,
 });
 
 export const feederMovementDTO = (m) => ({

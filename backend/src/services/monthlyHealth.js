@@ -111,14 +111,15 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
     sessionCountNorm: clamp(logs.length / 20, 0, 1),
   };
   const ai = await scoreMonthlyHealth(metrics);
-  const status = ai.risk >= 0.7 ? 'critical' : ai.risk >= 0.4 ? 'warning' : 'normal';
+  // Model tidak tersedia → status tidak boleh ditebak dari angka kosong.
+  const status = ai.risk == null ? 'unknown' : ai.risk >= 0.7 ? 'critical' : ai.risk >= 0.4 ? 'warning' : 'normal';
   const sessionId = `MONTH-${monthKey}`;
   const keterangan = [
     `Rekap bulanan ${monthKey}: ${logs.length} sesi`,
     `yield ${weightedYield.toFixed(1)}%`,
     `kepatuhan pirolisis ${(metrics.pyroQuality * 100).toFixed(0)}%`,
     `tungku ${(metrics.furnaceQuality * 100).toFixed(0)}%`,
-    `AI risk ${(ai.risk * 100).toFixed(0)}% (${ai.engine})`,
+    ai.risk == null ? `AI risk tidak tersedia (${ai.engine})` : `AI risk ${(ai.risk * 100).toFixed(0)}% (${ai.engine})`,
   ].join(' · ');
 
   const existing = await prisma.healthStatus.findFirst({ where: { sessionId }, orderBy: { id: 'desc' } });

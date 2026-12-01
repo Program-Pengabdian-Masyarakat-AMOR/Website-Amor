@@ -64,13 +64,27 @@ async function databaseStatus() {
 
 function aiSummary() {
   const engine = getAiEngineStatus();
+  const feeder = getFeederAutomationStatus();
   return {
     runtime: engine.runtime,
     runtime_failure: engine.runtimeFailure,
+    // Kontrak + status rilis model ikut dikirim agar UI dapat memperingatkan pengguna.
+    contract: engine.contract,
+    schema_version: engine.schema_version,
+    production_ready: engine.production_ready,
+    source: engine.source,
     models: Object.fromEntries(
-      Object.entries(engine.models).map(([k, m]) => [k, { loaded: m.loaded, failure: m.failure }])
+      Object.entries(engine.models).map(([k, m]) => [k, {
+        loaded: m.loaded,
+        failure: m.failure,
+        task: m.task,
+        features: m.features,
+        threshold: m.threshold,
+      }])
     ),
-    feeder_mode: getFeederAutomationStatus().mode,
+    feeder_mode: feeder.mode,
+    auto_locked: feeder.auto_locked,
+    recommendation: feeder.recommendation,
   };
 }
 
@@ -95,10 +109,22 @@ router.get(
     if (firebase.last_write_error) {
       issues.push({ level: 'warning', text: `Penulisan terakhir ke Firebase gagal: ${firebase.last_write_error}` });
     }
-    if (ai.runtime === 'fallback') {
-      issues.push({ level: 'warning', text: 'AI engine memakai fallback numerik (ONNX runtime tidak aktif).' });
+    // Kontrak v2 tidak punya fallback numerik: runtime mati = prediksi AI hilang.
+    if (ai.runtime !== 'onnxruntime-node') {
+      issues.push({ level: 'warning', text: 'ONNX Runtime tidak aktif — prediksi AI tidak tersedia.' });
     }
-    const overall = issues.some((i) => i.level === 'critical') ? 'critical' : issues.length ? 'warning' : 'normal';
+    const modelGagal = Object.entries(ai.models).filter(([, m]) => !m.loaded).map(([k]) => k);
+    if (ai.runtime === 'onnxruntime-node' && modelGagal.length) {
+      issues.push({ level: 'warning', text: `Model AI belum dimuat: ${modelGagal.join(', ')}.` });
+    }
+    // Status rilis model adalah informasi tetap, bukan gangguan: jangan sampai
+    // menahan kondisi keseluruhan di "warning" terus-menerus.
+    if (ai.production_ready === false) {
+      issues.push({ level: 'info', text: 'Model AI masih benchmark sintetis (belum divalidasi pada mesin) — baca angkanya sebagai perkiraan.' });
+    }
+    const overall = issues.some((i) => i.level === 'critical')
+      ? 'critical'
+      : issues.some((i) => i.level === 'warning') ? 'warning' : 'normal';
 
     res.json({
       overall,

@@ -1,10 +1,12 @@
 import { getDb } from '../config/firebase.js';
 import { prisma } from '../lib/prisma.js';
 import { hitungAlert, statusDariAlert, DEFAULT_SETPOINTS } from '../lib/thresholds.js';
-import { predictYield } from './aiEngine.js';
+import { predictQualityScore, predictYieldReference } from './aiEngine.js';
+import { buildQualityHistory } from './qualityHistory.js';
 import { upsertPrediction, upsertSessionHealth, refreshMonthlyHealth } from './productionAi.js';
 import {
   evaluateFeederTelemetry,
+  getCurrentTrends,
   getFeederAutomationStatus,
   initFeederAutomation,
   registerManualFeederOverride,
@@ -73,7 +75,10 @@ function buildTelemetry() {
     status_gas: Boolean(monitoring.status_gas),
     status_sistem: normalizeStatus(monitoring.status_sistem),
     // Field baru bersifat additive; FE lama aman mengabaikannya.
-    predicted_yield_live: activeSession?.livePrediction?.predictedYield ?? null,
+    // Kontrak AI v2: referensi hasil sehat (L/kg), estimasi liter, dan skor performa 0-100.
+    yield_ref_l_per_kg_live: activeSession?.livePrediction?.refLPerKg ?? null,
+    expected_oil_l_live: activeSession?.livePrediction?.expectedOilL ?? null,
+    quality_score_live: activeSession?.liveQuality?.score ?? null,
     session_id_live: activeSession?.sessionId ?? null,
     // Waktu mulai sesi dari server, agar timer proses di web tidak reset saat halaman di-refresh.
     session_started_at: activeSession?.startedAt ? new Date(activeSession.startedAt).toISOString() : null,
@@ -141,9 +146,19 @@ function startSession(t) {
     n: 0,
     gasSeen: false,
     livePrediction: null,
+    liveQuality: null,
+    qualityHistory: null,
     lastPredictionAt: 0,
   };
   console.log('[bridge] sesi mulai:', activeSession.sessionId);
+  // Riwayat untuk fitur Quality diambil sekali per sesi (hanya sesi yang selesai sebelum ini).
+  const historySessionId = activeSession.sessionId;
+  const historyBefore = new Date(activeSession.startedAt);
+  buildQualityHistory({ before: historyBefore, excludeSessionId: historySessionId })
+    .then((history) => {
+      if (activeSession?.sessionId === historySessionId) activeSession.qualityHistory = history;
+    })
+    .catch((e) => console.error('[ai-quality] riwayat sesi gagal:', e.message));
   if (latest) latest = { ...latest, session_id_live: activeSession.sessionId, session_started_at: new Date(activeSession.startedAt).toISOString() };
   updateSessionStats(t);
 }
@@ -199,23 +214,50 @@ function updateSessionStats(t) {
   const temps = filteredSessionTemperatures(activeSession, t);
   const bands = sessionBands(activeSession);
   const predictionSessionId = activeSession.sessionId;
-  predictYield({
-    inputKg: t.berat_sampah_total,
-    oilKg: t.berat_minyak,
-    pyroC: temps.filteredPir,
-    furnaceC: temps.filteredTun,
-    pyroBand: bands.pirolisis,
-    furnaceBand: bands.tungku,
-    elapsedMs,
-    running: true,
-  })
-    .then((prediction) => {
+  const history = activeSession.qualityHistory;
+  const trends = getCurrentTrends();
+  Promise.all([
+    predictYieldReference({
+      inputKg: t.berat_sampah_total,
+      wasteKg: t.berat_sampah,
+      pyroC: temps.filteredPir,
+      furnaceC: temps.filteredTun,
+      pyroBand: bands.pirolisis,
+      furnaceBand: bands.tungku,
+      elapsedMs,
+      pyroTrendCPerMin: trends.pyro_c_per_min,
+    }),
+    // Riwayat belum siap pada detik-detik awal sesi: skor Quality menunggu, tidak ditebak.
+    history
+      ? predictQualityScore({
+          inputKg: t.berat_sampah_total,
+          pyroC: temps.filteredPir,
+          furnaceC: temps.filteredTun,
+          pyroBand: bands.pirolisis,
+          furnaceBand: bands.tungku,
+          history,
+        })
+      : Promise.resolve(null),
+  ])
+    .then(([prediction, quality]) => {
       if (!activeSession || activeSession.sessionId !== predictionSessionId) return;
       activeSession.livePrediction = prediction;
-      latest = latest ? { ...latest, predicted_yield_live: prediction.predictedYield, session_id_live: activeSession.sessionId } : latest;
+      if (quality) activeSession.liveQuality = quality;
+      latest = latest
+        ? {
+            ...latest,
+            yield_ref_l_per_kg_live: prediction.refLPerKg,
+            expected_oil_l_live: prediction.expectedOilL,
+            quality_score_live: quality?.score ?? latest.quality_score_live ?? null,
+            session_id_live: activeSession.sessionId,
+          }
+        : latest;
       emitTelemetry('yield-prediction', {
         session_id: activeSession.sessionId,
-        predicted_yield: prediction.predictedYield,
+        yield_ref_l_per_kg: prediction.refLPerKg,
+        expected_oil_l: prediction.expectedOilL,
+        quality_score: quality?.score ?? null,
+        quality_history_sessions: quality?.history_sessions ?? 0,
         engine: prediction.engine,
         setpoint: prediction.context,
         filter: 'mean+ewma',
@@ -240,6 +282,8 @@ async function finalizeSession(t) {
     n: 1,
     gasSeen: t.status_gas === true,
     livePrediction: null,
+    liveQuality: null,
+    qualityHistory: null,
   };
 
   // Lepas sesi aktif sebelum operasi DB/AI yang async. Jika firmware sangat cepat
@@ -257,19 +301,38 @@ async function finalizeSession(t) {
   const filteredTun = temps.filteredTun;
   const bands = sessionBands(session);
 
-  // Selalu hitung final prediction dengan output akhir + filtered temperature + rata-rata
-  // setpoint sesi. Jangan memakai snapshot live lama sebagai prediksi final.
-  const finalPred = await predictYield({
-    inputKg: sampah,
-    oilKg: minyak,
-    pyroC: filteredPir,
-    furnaceC: filteredTun,
-    pyroBand: bands.pirolisis,
-    furnaceBand: bands.tungku,
-    elapsedMs: waktuMs,
-    running: false,
-  });
-  const predictedYield = finalPred.predictedYield;
+  // Selalu hitung ulang di akhir sesi memakai suhu terfilter + rata-rata setpoint sesi.
+  // Jangan memakai snapshot live lama sebagai hasil final.
+  const historyBefore = new Date(session.startedAt);
+  const qualityHistory = session.qualityHistory
+    || (await buildQualityHistory({ before: historyBefore, excludeSessionId: session.sessionId })
+      .catch((e) => {
+        console.error('[ai-quality] riwayat final gagal:', e.message);
+        return null;
+      }));
+
+  const [finalPred, finalQuality] = await Promise.all([
+    predictYieldReference({
+      inputKg: sampah,
+      wasteKg: 0, // sesi selesai: bahan baku dianggap habis terproses
+      pyroC: filteredPir,
+      furnaceC: filteredTun,
+      pyroBand: bands.pirolisis,
+      furnaceBand: bands.tungku,
+      elapsedMs: waktuMs,
+      pyroTrendCPerMin: 0,
+    }),
+    qualityHistory
+      ? predictQualityScore({
+          inputKg: sampah,
+          pyroC: filteredPir,
+          furnaceC: filteredTun,
+          pyroBand: bands.pirolisis,
+          furnaceBand: bands.tungku,
+          history: qualityHistory,
+        })
+      : Promise.resolve({ score: null, engine: 'no-history' }),
+  ]);
 
   const log = await prisma.productionLog.create({
     data: {
@@ -300,7 +363,10 @@ async function finalizeSession(t) {
       furnaceAvg: filteredTun,
       pyroBand: bands.pirolisis,
       furnaceBand: bands.tungku,
-      predictedYield,
+      yieldRefLPerKg: finalPred.refLPerKg,
+      expectedOilL: finalPred.expectedOilL,
+      qualityScore: finalQuality.score,
+      historyBefore,
     }),
     upsertSessionHealth({
       sessionId: session.sessionId,
@@ -313,7 +379,14 @@ async function finalizeSession(t) {
   ]);
   await refreshMonthlyHealth(log.createdAt);
 
-  console.log('[bridge] sesi selesai dicatat:', session.sessionId, `yield aktual ${yieldPct}%`, `prediksi ${predictedYield}%`, `(log #${log.id})`);
+  console.log(
+    '[bridge] sesi selesai dicatat:', session.sessionId,
+    `yield aktual ${yieldPct}%`,
+    `acuan ${finalPred.refLPerKg ?? '—'} L/kg`,
+    `estimasi ${finalPred.expectedOilL ?? '—'} L`,
+    `skor performa ${finalQuality.score ?? '—'}`,
+    `(log #${log.id})`
+  );
 }
 
 async function handleSessionState(t) {

@@ -36,7 +36,8 @@ router.put(
     try {
       res.json(await setFeederAutomationMode(req.body?.mode));
     } catch (e) {
-      res.status(400).json({ message: e.message });
+      // 423 Locked dipakai saat AUTO masih terkunci (model belum divalidasi di mesin).
+      res.status(e.status === 423 ? 423 : 400).json({ message: e.message });
     }
   })
 );

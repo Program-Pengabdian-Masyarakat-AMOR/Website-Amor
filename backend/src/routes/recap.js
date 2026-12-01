@@ -32,6 +32,10 @@ const JENIS = {
       ...productionDTO(l),
       predicted_yield: predBy.get(l.sessionId)?.predictedYield ?? null,
       actual_yield: predBy.get(l.sessionId)?.actualYield ?? null,
+      yield_ref_l_per_kg: predBy.get(l.sessionId)?.yieldRefLPerKg ?? null,
+      expected_oil_l: predBy.get(l.sessionId)?.expectedOilL ?? null,
+      quality_score: predBy.get(l.sessionId)?.qualityScore ?? null,
+      ai_contract: predBy.get(l.sessionId)?.aiContract ?? null,
       health_status: healthBy.get(l.sessionId)?.status ?? null,
       health_description: healthBy.get(l.sessionId)?.keterangan ?? null,
     }));

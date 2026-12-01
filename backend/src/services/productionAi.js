@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma.js';
-import { predictYield } from './aiEngine.js';
+import { aiContract, predictQualityScore, predictYieldReference } from './aiEngine.js';
+import { buildQualityHistory } from './qualityHistory.js';
 import { hitungAlert, statusDariAlert, DEFAULT_SETPOINTS } from '../lib/thresholds.js';
 import { evaluateMonthlyHealth, currentMonthKey } from './monthlyHealth.js';
 
@@ -20,27 +21,58 @@ export async function upsertPrediction({
   furnaceAvg,
   pyroBand = DEFAULT_SETPOINTS.pirolisis,
   furnaceBand = DEFAULT_SETPOINTS.tungku,
-  predictedYield = null,
+  yieldRefLPerKg = null,
+  expectedOilL = null,
+  qualityScore = null,
+  historyBefore = null,
 } = {}) {
-  let prediction = predictedYield;
+  const pBand = validBand(pyroBand, DEFAULT_SETPOINTS.pirolisis);
+  const fBand = validBand(furnaceBand, DEFAULT_SETPOINTS.tungku);
+  let refLPerKg = Number.isFinite(Number(yieldRefLPerKg)) ? Number(yieldRefLPerKg) : null;
+  let oilL = Number.isFinite(Number(expectedOilL)) ? Number(expectedOilL) : null;
+  let quality = Number.isFinite(Number(qualityScore)) ? Number(qualityScore) : null;
   let engine = 'live';
-  if (!Number.isFinite(Number(prediction))) {
-    const out = await predictYield({
+
+  // Referensi hasil sehat (L/kg) dihitung ulang bila belum dipasok pemanggil.
+  if (refLPerKg == null) {
+    const ref = await predictYieldReference({
       inputKg,
-      oilKg: outputKg,
+      wasteKg: 0,
       pyroC: pyroAvg,
       furnaceC: furnaceAvg,
-      pyroBand: validBand(pyroBand, DEFAULT_SETPOINTS.pirolisis),
-      furnaceBand: validBand(furnaceBand, DEFAULT_SETPOINTS.tungku),
+      pyroBand: pBand,
+      furnaceBand: fBand,
       elapsedMs,
-      running: false,
+      pyroTrendCPerMin: 0,
     });
-    prediction = out.predictedYield;
-    engine = out.engine;
+    refLPerKg = ref.refLPerKg;
+    oilL = ref.expectedOilL;
+    engine = ref.engine;
+  }
+
+  // Skor performa memakai riwayat lima sesi yang selesai SEBELUM sesi ini.
+  if (quality == null) {
+    const history = await buildQualityHistory({ before: historyBefore, excludeSessionId: sessionId });
+    const q = await predictQualityScore({
+      inputKg,
+      pyroC: pyroAvg,
+      furnaceC: furnaceAvg,
+      pyroBand: pBand,
+      furnaceBand: fBand,
+      history,
+    });
+    quality = q.score;
+    if (engine === 'live') engine = q.engine;
   }
 
   const existing = await prisma.prediction.findFirst({ where: { sessionId }, orderBy: { id: 'desc' } });
-  const data = { predictedYield: Number(prediction), actualYield: Number(actualYield) };
+  const data = {
+    actualYield: Number(actualYield),
+    yieldRefLPerKg: refLPerKg,
+    expectedOilL: oilL,
+    qualityScore: quality,
+    aiContract: aiContract(),
+  };
   const row = existing
     ? await prisma.prediction.update({ where: { id: existing.id }, data })
     : await prisma.prediction.create({ data: { sessionId, ...data } });
