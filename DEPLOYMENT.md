@@ -167,6 +167,39 @@ restart dapat memutus koneksi sementara. Pastikan tidak ada proses lain yang mas
 
    Jangan membagikan journal yang mengandung informasi sensitif. Health endpoint saja belum membuktikan koneksi DB/Firebase.
 
+## Rilis AI v2 + training automation
+
+Rilis ini menambah empat migrasi yang harus diterapkan berurutan:
+
+```sh
+npm --prefix backend run prisma:generate
+npm --prefix backend run prisma:deploy
+```
+
+- `20261201210000_ai_v2_quality_and_yield_reference` — kolom acuan hasil, estimasi liter, skor
+  performa prediksi, dan nama kontrak model. Kolom persen lama tidak diubah.
+- `20261201220000_measured_performance_score` — skor performa terukur + rasio hasil/acuan.
+- `20261201230000_training_automation` — snapshot konteks log feeder + tabel `TrainingRun`.
+- `20261201240000_production_readiness` — komposisi & tren per sesi, acuan output yang dapat
+  diaudit, riwayat gangguan mesin, dan catatan validasi model.
+
+Salin keempat berkas model ONNX beserta `model_manifest.json` ke `backend/models`
+(atau `AI_MODEL_DIR`), lalu **restart backend**. Setelah itu periksa **Status Sistem**:
+keempat model harus `Dimuat`, kontrak model tampil, dan baris satuan hasil menunjukkan
+basis pengukuran yang dipakai.
+
+Variabel baru bersifat opsional; semuanya punya nilai bawaan yang aman. Yang perlu keputusan
+sadar hanya dua:
+
+| Variabel | Dampak bila diset |
+|---|---|
+| `TRAINING_AUTO_PROMOTE=true` | model hasil latih dipasang otomatis setelah lolos validasi artifact |
+| `AI_FEEDER_ALLOW_AUTO=true` | memberi izin operasional AUTO; **tetap** butuh persetujuan validasi tercatat |
+
+Folder `backend/.training/` dan `backend/models-backup/` dibuat otomatis dan tidak ikut repo.
+Trainer Python butuh `pip install scikit-learn pandas numpy skl2onnx onnx`; tanpa itu siklus
+training berhenti dengan pesan instalasi dan model yang terpasang tidak tersentuh.
+
 ## 4. Verifikasi penerimaan rilis
 
 - Buka situs dengan hard refresh dan buka URL dashboard langsung untuk memeriksa fallback SPA.

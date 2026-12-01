@@ -23,8 +23,24 @@ npm --prefix backend run training:status    # kesiapan data latih
 npm --prefix backend run training:run       # satu siklus training automation
 ```
 
+### Data tata kelola produksi
+
+Butir **Saran** pada laporan kini punya tempat penyimpanan dan antarmukanya:
+
+| Data | Diisi dari | Dipakai untuk |
+|---|---|---|
+| Komposisi bahan baku per sesi | Firebase `monitoring/komposisi_bahan`, atau **Kontrol** (operator) | fitur `waste_ratio` |
+| Acuan output yang dapat diaudit | **Training Model → Acuan output** (admin) | menilai performa sesi, berlaku per tanggal dan dibekukan per sesi |
+| Riwayat gangguan mesin | **Riwayat Gangguan** (operator mencatat, admin meninjau) | label model Monthly Health |
+| Validasi lapangan & commissioning | **Training Model → Validasi model** (admin) | gerbang sebelum mode AUTO feeder boleh dibuka |
+
+Satuan hasil minyak tidak lagi ditebak: basis pengukuran dibaca dari manifest model, dan model
+hasil latih dari data AMOR memakai basis massa (kg minyak per kg input) sehingga tidak butuh
+kalibrasi densitas.
+
 Perubahan ini menyertakan migrasi `20261201210000_ai_v2_quality_and_yield_reference`,
-`20261201220000_measured_performance_score`, dan `20261201230000_training_automation`.
+`20261201220000_measured_performance_score`, `20261201230000_training_automation`, dan
+`20261201240000_production_readiness`.
 
 ## Panduan pemakaian
 
@@ -49,9 +65,11 @@ npm run test:smoke
   mengisi fixture khusus pengujian, membangun frontend, lalu menjalankan backend dan browser pada port localhost yang tersedia.
 - Firebase asli dinonaktifkan pada proses uji. Akun/database development dan produksi tidak dipakai.
   Permintaan browser ke host eksternal diblokir. URL target smoke test wajib localhost.
-- Cakupan: login/logout dan seluruh halaman tiga role, proteksi API/route, indikator dan popup koneksi,
-  log admin/filter/pagination, WebSocket beserta pembatasan role, CRUD anggota/penjualan, konten publik,
-  kontrol pada simulator, tampilan ponsel, serta unduhan nyata seluruh jenis CSV.
+- Cakupan: login/logout dan seluruh halaman tiga role (termasuk Training Model dan Riwayat Gangguan),
+  proteksi API/route, indikator dan popup koneksi, log admin/filter/pagination, WebSocket beserta
+  pembatasan role, CRUD anggota/penjualan, konten publik, kontrol pada simulator, tampilan ponsel,
+  serta unduhan nyata seluruh jenis CSV beserta kolom kontrak AI v2 (acuan hasil, skor prediksi &
+  terukur, asal acuan, komposisi, tren suhu).
 - Fixture CSV berisi **5.005 catatan per jenis**. Tes memeriksa semua ID, nilai, BOM/Unicode,
   kutip/newline/semicolon, batas tanggal WIB, hasil kosong/error/loading, dan perlindungan formula spreadsheet.
 - Sesudah tes browser, backend dimulai ulang untuk membuktikan riwayat koneksi tetap tersimpan.
