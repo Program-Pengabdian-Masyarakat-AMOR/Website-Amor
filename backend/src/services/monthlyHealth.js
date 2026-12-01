@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js';
 import { bandQuality, scoreMonthlyHealth } from './aiEngine.js';
 import { DEFAULT_SETPOINTS } from '../lib/thresholds.js';
+import { HISTORY_WINDOW, loadSessionsWithRatio, summarizeRatios } from './outputReference.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number(v) || 0));
 
@@ -101,14 +102,40 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
   const criticalSessions = new Set(healthRows.filter((x) => x.status === 'critical').map((x) => x.sessionId));
   const criticalCount = criticalSessions.size;
 
+  // Model Monthly Health dilatih pada ringkasan LIMA SESI terakhir (laporan Tabel 2.4),
+  // jadi fitur yang dikirim ke model dihitung pada jendela itu — bukan rata-rata sebulan.
+  // Agregasi bulanan di atas tetap dipakai untuk pelaporan ke pengguna.
+  const windowEnd = logs.at(-1).createdAt;
+  const { sessions: windowSessions } = await loadSessionsWithRatio({
+    before: new Date(windowEnd.getTime() + 1),
+    take: HISTORY_WINDOW,
+  });
+  const windowIds = windowSessions.map((x) => x.sessionId);
+  const windowHealth = windowIds.length
+    ? await prisma.healthStatus.findMany({ where: { sessionId: { in: windowIds } } })
+    : [];
+  const windowCritical = new Set(windowHealth.filter((x) => x.status === 'critical').map((x) => x.sessionId)).size;
+  const ratioStat = summarizeRatios(windowSessions);
+
+  let wPyro = 0; let wFurnace = 0; let wTotal = 0;
+  for (const { log } of windowSessions) {
+    const weight = Math.max(1, Number(log.beratSampahTotal || 0));
+    const pTemp = tempFromLog(log, 'pirolisis');
+    const fTemp = tempFromLog(log, 'tungku');
+    if (pTemp == null || fTemp == null) continue;
+    wPyro += bandQuality(pTemp, bandFromLog(log, 'pirolisis'), DEFAULT_SETPOINTS.pirolisis) * weight;
+    wFurnace += bandQuality(fTemp, bandFromLog(log, 'tungku'), DEFAULT_SETPOINTS.tungku) * weight;
+    wTotal += weight;
+  }
+
   const metrics = {
-    pyroQuality: clamp(pyroQuality, 0, 1),
-    furnaceQuality: clamp(furnaceQuality, 0, 1),
-    // Training health memakai 40% sebagai reference quality = 1.0, bukan hard target.
-    yieldQuality: clamp(weightedYield / 40, 0, 1.2),
-    yieldCv: clamp(yieldCv, 0, 1),
-    criticalRate: logs.length ? criticalCount / logs.length : 0,
-    sessionCountNorm: clamp(logs.length / 20, 0, 1),
+    pyroQuality: clamp(wTotal ? wPyro / wTotal : pyroQuality, 0, 1),
+    furnaceQuality: clamp(wTotal ? wFurnace / wTotal : furnaceQuality, 0, 1),
+    // Laporan: yield_quality = rata-rata rasio minyak aktual terhadap volume acuan.
+    yieldQuality: clamp(ratioStat.mean ?? 0, 0, 1.2),
+    yieldCv: clamp(ratioStat.cv ?? yieldCv, 0, 1),
+    criticalRate: windowSessions.length ? windowCritical / windowSessions.length : 0,
+    sessionCountNorm: clamp(windowSessions.length / HISTORY_WINDOW, 0, 1),
   };
   const ai = await scoreMonthlyHealth(metrics);
   // Model tidak tersedia → status tidak boleh ditebak dari angka kosong.
@@ -118,6 +145,7 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
     `Rekap bulanan ${monthKey}: ${logs.length} sesi`,
     `yield ${weightedYield.toFixed(1)}%`,
     `kepatuhan pirolisis ${(metrics.pyroQuality * 100).toFixed(0)}%`,
+    `rasio hasil/acuan ${ratioStat.mean == null ? '—' : (ratioStat.mean * 100).toFixed(0) + '%'} (${windowSessions.length} sesi terakhir)`,
     `tungku ${(metrics.furnaceQuality * 100).toFixed(0)}%`,
     ai.risk == null ? `AI risk tidak tersedia (${ai.engine})` : `AI risk ${(ai.risk * 100).toFixed(0)}% (${ai.engine})`,
   ].join(' · ');
@@ -133,6 +161,15 @@ export async function evaluateMonthlyHealth(monthKey = currentMonthKey()) {
     status,
     risk: ai.risk,
     engine: ai.engine,
+    // Fitur model memakai jendela lima sesi; angka bulanan tetap dilaporkan terpisah.
+    feature_window: {
+      sessions: windowSessions.length,
+      window: HISTORY_WINDOW,
+      mean_output_ratio: ratioStat.mean == null ? null : Number(ratioStat.mean.toFixed(4)),
+      output_ratio_cv: ratioStat.cv == null ? null : Number(ratioStat.cv.toFixed(4)),
+      critical_rate: Number(metrics.criticalRate.toFixed(4)),
+      reference_sources: windowSessions.map((x) => x.referenceSource),
+    },
     metrics: {
       sessions: logs.length,
       inputKg: Number(inputKg.toFixed(2)),
