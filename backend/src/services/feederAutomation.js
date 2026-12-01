@@ -16,6 +16,8 @@ const AUTO_LOCK_REASON =
 export const RECOMMENDATION_LEVELS = ['MONITOR', 'REVIEW', 'PRIORITY_REVIEW', 'INHIBITED'];
 // Selisih probabilitas di bawah ambang yang masih layak ditinjau operator.
 const reviewMargin = Math.min(0.3, Math.max(0.01, Number(process.env.AI_FEEDER_REVIEW_MARGIN) || 0.08));
+// Batas umur telemetri agar rekomendasi masih dianggap memakai data terkini.
+const telemetryFreshMs = Math.max(5000, Number(process.env.AI_FEEDER_TELEMETRY_FRESH_MS) || 30000);
 
 const requestedMode = VALID_MODES.has(process.env.AI_FEEDER_MODE) ? process.env.AI_FEEDER_MODE : 'observe';
 let mode = requestedMode === 'auto' && !autoUnlocked ? 'observe' : requestedMode;
@@ -170,15 +172,16 @@ function emitDecision(decision) {
     || decision.engine === 'unavailable'
     || decision.engine === 'error'
     || ['disabled', 'force-off', 'hold-off'].includes(decision.action);
+  const checks = decision.checks || null;
   lastDecision = {
     ...decision,
     recommendation: recommendationLevel({
       probability: decision.probability,
       blocked,
       desired: decision.desired === true,
-      overridden: decision.overridden === true,
-      cooledDown: decision.cooled_down !== false,
+      checks,
     }),
+    recommendation_blockers: (checks || []).filter((c) => c.state === 'blocking' || c.state === 'holding'),
     timestamp: new Date().toISOString(),
     mode,
     setpoint: control ? {
@@ -190,6 +193,60 @@ function emitDecision(decision) {
 }
 
 /**
+ * Pemeriksaan yang diperhitungkan sebelum rekomendasi diberikan, mengikuti daftar pada
+ * laporan: kelengkapan & keterkinian data sensor, status operasi, alarm gas, emergency
+ * stop, interlock, ketersediaan bahan baku, cooldown, dan batas suhu sesuai SOP.
+ *
+ * - `blocking` (data/keselamatan) → rekomendasi ditahan menjadi INHIBITED.
+ * - `holding`  (cooldown / override manual) → hanya menurunkan PRIORITY_REVIEW ke REVIEW.
+ * - `unknown`  → sinyalnya tidak tersedia di instalasi ini; dilaporkan apa adanya.
+ */
+function recommendationChecks(t, control, { safety, calibrationIssue, cooledDown, overridden }) {
+  const checks = [];
+  const add = (key, state, detail) => checks.push({ key, state, detail });
+
+  // 1. Kelengkapan & keterkinian data sensor.
+  const ageMs = t?.timestamp ? Date.now() - new Date(t.timestamp).getTime() : null;
+  const lengkap = [t?.suhu_pirolisis, t?.suhu_tungku, t?.berat_sampah].every((v) => Number.isFinite(Number(v)));
+  if (!t || !lengkap) add('data_sensor', 'blocking', 'data sensor tidak lengkap');
+  else if (ageMs == null) add('data_sensor', 'unknown', 'umur data sensor tidak diketahui');
+  else if (ageMs > telemetryFreshMs) add('data_sensor', 'blocking', `data sensor kedaluwarsa (${Math.round(ageMs / 1000)} s)`);
+  else add('data_sensor', 'ok', `data sensor terkini (${Math.round(ageMs / 1000)} s)`);
+
+  // 2. Status operasi.
+  if (t?.status_sistem === 'running') add('status_operasi', 'ok', 'mesin running');
+  else add('status_operasi', 'blocking', `mesin ${t?.status_sistem || 'tidak diketahui'}`);
+
+  // 3. Alarm gas (termasuk keabsahan sinyalnya).
+  if (t?.status_gas === true) add('alarm_gas', 'blocking', 'gas terdeteksi');
+  else if (typeof t?.status_gas !== 'boolean') add('alarm_gas', 'blocking', 'sinyal gas tidak valid/tidak tersedia');
+  else if (control?.alarm === false) add('alarm_gas', 'unknown', 'alarm gas dinonaktifkan operator');
+  else add('alarm_gas', 'ok', 'gas aman');
+
+  // 4. Emergency stop — belum ada sinyalnya pada instalasi AMOR saat ini.
+  add('emergency_stop', 'unknown', 'sinyal emergency stop belum terpantau backend');
+
+  // 5. Interlock keselamatan (terpisah dari model).
+  if (safety) add('interlock', 'blocking', safety);
+  else add('interlock', 'ok', 'interlock aman');
+
+  // 6. Ketersediaan bahan baku.
+  const sisa = Number(t?.berat_sampah);
+  if (Number.isFinite(sisa) && sisa > 0) add('bahan_baku', 'ok', `sisa ${sisa} kg`);
+  else add('bahan_baku', 'blocking', 'bahan baku tidak tersedia');
+
+  // 7. Jeda antaraktivitas feeder.
+  add('cooldown', cooledDown === false ? 'holding' : 'ok', cooledDown === false ? 'cooldown belum selesai' : 'cooldown selesai');
+  if (overridden) add('override_manual', 'holding', 'override operator masih aktif');
+
+  // 8. Batas suhu sesuai SOP + envelope model.
+  if (calibrationIssue) add('batas_suhu_sop', 'blocking', calibrationIssue);
+  else add('batas_suhu_sop', 'ok', `pirolisis < ${pyroHighCutoffC}°C, tungku ${minFurnaceC}–${maxFurnaceC}°C`);
+
+  return checks;
+}
+
+/**
  * Tingkat rekomendasi untuk operator (bukan perintah aktuator):
  * - INHIBITED       : model tidak boleh merekomendasikan feed (interlock, gas, mesin tidak
  *                     running, setpoint di luar envelope, data/model tidak tersedia).
@@ -198,11 +255,13 @@ function emitDecision(decision) {
  *                     cooldown / override manual → layak diperiksa.
  * - MONITOR         : tidak ada indikasi perlu menambah bahan baku; cukup dipantau.
  */
-function recommendationLevel({ probability, blocked, desired, overridden, cooledDown }) {
-  if (blocked) return 'INHIBITED';
+function recommendationLevel({ probability, blocked, desired, checks }) {
+  const hasBlocking = blocked || (checks || []).some((c) => c.state === 'blocking');
+  if (hasBlocking) return 'INHIBITED';
   if (probability == null) return 'INHIBITED';
+  const holding = (checks || []).some((c) => c.state === 'holding');
   const passed = probability >= threshold;
-  if (passed && desired && !overridden && cooledDown) return 'PRIORITY_REVIEW';
+  if (passed && desired && !holding) return 'PRIORITY_REVIEW';
   if (passed || probability >= threshold - reviewMargin) return 'REVIEW';
   return 'MONITOR';
 }
@@ -325,9 +384,12 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
     const calibrationIssue = setpointCalibrationIssue(control);
     const safety = safetyInterlock(t, control);
     const trends = currentTrends();
+    const overridden = Date.now() < manualOverrideUntil;
+    const cooledDown = Date.now() - lastMovementAt >= cooldownMs;
+    const checks = recommendationChecks(t, control, { safety, calibrationIssue, cooledDown, overridden });
 
     if (mode === 'off') {
-      emitDecision({ probability: null, desired: false, action: 'disabled', reason: 'AI feeder mode off', engine: 'none', trends });
+      emitDecision({ probability: null, desired: false, action: 'disabled', reason: 'AI feeder mode off', engine: 'none', trends, checks });
       return lastDecision;
     }
 
@@ -340,6 +402,7 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
         reason: calibrationIssue ? `model envelope: ${calibrationIssue}` : `interlock recommendation: ${safety}`,
         engine: calibrationIssue ? 'guard' : 'safety',
         trends,
+        checks,
       });
       return lastDecision;
     }
@@ -354,6 +417,7 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
         reason: calibrationIssue ? `model envelope: ${calibrationIssue}` : `interlock: ${safety}`,
         engine: calibrationIssue ? 'guard' : 'safety',
         trends,
+        checks,
       });
       if (control.feeder) {
         if (pulseTimer) clearTimeout(pulseTimer);
@@ -370,6 +434,7 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
       pyroBand: control.pirolisis,
       furnaceBand: control.tungku,
       wasteKg: t.berat_sampah,
+      wasteRatio: t.komposisi_bahan,
       inputKg: t.berat_sampah_total,
       pyroTrendCPerMin: trends.pyro_c_per_min,
       furnaceTrendCPerMin: trends.furnace_c_per_min,
@@ -378,14 +443,13 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
     });
     const mpc = mpcPlan(t, control, score, trends);
     const desired = mpc.pulse_ms > 0;
-    const overridden = Date.now() < manualOverrideUntil;
-    const cooledDown = Date.now() - lastMovementAt >= cooldownMs;
 
     if (mode !== 'auto') {
       emitDecision({
         probability: score.probability,
         desired,
         cooled_down: cooledDown,
+        checks,
         action: 'observe-only',
         reason: desired ? `ONNX + MPC merekomendasikan pulse ${(mpc.pulse_ms / 1000).toFixed(1)} s` : 'ONNX + MPC merekomendasikan hold',
         engine: score.engine,
@@ -397,7 +461,7 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
     }
 
     if (overridden) {
-      emitDecision({ probability: score.probability, desired, cooled_down: cooledDown, action: 'manual-override', reason: 'override operator masih aktif', engine: score.engine, overridden: true, trends, mpc });
+      emitDecision({ probability: score.probability, desired, cooled_down: cooledDown, action: 'manual-override', reason: 'override operator masih aktif', engine: score.engine, overridden: true, trends, mpc, checks });
       return lastDecision;
     }
 
@@ -418,10 +482,10 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
         move(false, { source: 'ai', reason: `MPC pulse ${plannedPulseMs} ms selesai`, aiScore: score.probability, telemetry: t })
           .catch((e) => console.error('[ai-feeder] gagal menutup pulse:', e.message));
       }, plannedPulseMs);
-      emitDecision({ probability: score.probability, desired, cooled_down: true, action: 'pulse-on', reason: `MPC pulse ${plannedPulseMs} ms`, engine: score.engine, overridden: false, trends, mpc });
+      emitDecision({ probability: score.probability, desired, cooled_down: true, action: 'pulse-on', reason: `MPC pulse ${plannedPulseMs} ms`, engine: score.engine, overridden: false, trends, mpc, checks });
     } else {
       const reason = !desired ? 'MPC memilih hold' : control.feeder ? 'pulse sedang aktif' : 'cooldown belum selesai';
-      emitDecision({ probability: score.probability, desired, cooled_down: cooledDown, action: 'hold', reason, engine: score.engine, overridden: false, trends, mpc });
+      emitDecision({ probability: score.probability, desired, cooled_down: cooledDown, action: 'hold', reason, engine: score.engine, overridden: false, trends, mpc, checks });
     }
     return lastDecision;
   } finally {
@@ -445,6 +509,8 @@ export function getFeederAutomationStatus() {
     auto_lock_reason: autoUnlocked ? null : AUTO_LOCK_REASON,
     recommendation: lastDecision?.recommendation || null,
     recommendation_levels: RECOMMENDATION_LEVELS,
+    recommendation_checks: lastDecision?.checks || null,
+    recommendation_blockers: lastDecision?.recommendation_blockers || null,
     review_margin: reviewMargin,
     eval_ms: evalMs,
     pulse_ms_max: pulseMs,
