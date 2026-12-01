@@ -10,9 +10,21 @@ Yield (acuan hasil **L/kg**), Quality (**skor performa 0–100**), Feeder (rekom
 dan Monthly Health. Kontraknya *breaking* dibanding v1 — arti keluaran Yield berubah dari persen
 menjadi L/kg, dan model Feeder kini **decision support** sehingga mode AUTO dikunci.
 
-Rincian kontrak, rumus fitur yang diturunkan, satuan yang masih perlu dikalibrasi, dan tingkat
-rekomendasi MONITOR/REVIEW/PRIORITY_REVIEW/INHIBITED ada di [AI-V2-KONTRAK.md](AI-V2-KONTRAK.md).
-Perubahan ini menyertakan migrasi `20261201210000_ai_v2_quality_and_yield_reference`.
+Rincian kontrak, skala fitur, celah data yang masih terbuka, dan tingkat rekomendasi
+MONITOR/REVIEW/PRIORITY_REVIEW/INHIBITED ada di [AI-V2-KONTRAK.md](AI-V2-KONTRAK.md).
+
+Model ini masih dilatih dari benchmark sintetis. Penggantinya dari data produksi nyata disiapkan
+oleh **training automation**: ekspor dataset dengan kontrak fitur yang sama, gerbang kesiapan data,
+pelatihan lewat `ai/train.py`, validasi artifact, dan promosi bergerbang dengan backup —
+lihat [TRAINING-AUTOMATION.md](TRAINING-AUTOMATION.md) dan halaman admin **Training Model**.
+
+```sh
+npm --prefix backend run training:status    # kesiapan data latih
+npm --prefix backend run training:run       # satu siklus training automation
+```
+
+Perubahan ini menyertakan migrasi `20261201210000_ai_v2_quality_and_yield_reference`,
+`20261201220000_measured_performance_score`, dan `20261201230000_training_automation`.
 
 ## Panduan pemakaian
 

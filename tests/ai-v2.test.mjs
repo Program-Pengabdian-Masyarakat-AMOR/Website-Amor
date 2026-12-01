@@ -95,10 +95,11 @@ test('keempat model menghasilkan keluaran pada satuan kontraknya', async () => {
 
 test('konstanta riwayat Quality mengikuti laporan dan masukan rusak tetap aman', async () => {
   const { QUALITY_HISTORY_CONSTANTS } = await import('../backend/src/services/qualityHistory.js');
-  // Laporan: jendela lima sesi selesai, skala 20 batch, ambang "di bawah acuan" = rasio < 1.
+  // Laporan Tabel 2.2: jendela lima sesi selesai, skala 20 batch, dan ambang
+  // decline streak 0,85 ("contoh awal yang perlu dikonfirmasi").
   assert.equal(QUALITY_HISTORY_CONSTANTS.window, 5);
   assert.equal(QUALITY_HISTORY_CONSTANTS.history_scale, 20);
-  assert.equal(QUALITY_HISTORY_CONSTANTS.decline_ratio_threshold, 1);
+  assert.equal(QUALITY_HISTORY_CONSTANTS.decline_ratio_threshold, 0.85);
   assert.equal(engine.QUALITY_HISTORY_WINDOW, 5);
   assert.equal(engine.QUALITY_HISTORY_SCALE, 20);
 

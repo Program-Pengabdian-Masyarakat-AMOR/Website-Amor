@@ -5,7 +5,7 @@ Admin tidak mengendalikan mesin (itu tugas Operator) dan tidak mengurus penjuala
 
 Cara masuk ada di [README.md](README.md). Pilih peran **Admin**.
 
-Menu Admin: **Status Sistem · Health Check · Data & Rekap · Anggota**
+Menu Admin: **Status Sistem · Health Check · Data & Rekap · Training Model · Anggota**
 
 ---
 
@@ -70,6 +70,13 @@ Kesehatan mesin, dinilai dari data sensor dan dibandingkan dengan batas suhu yan
 | **Health AI Bulanan · Setpoint-aware** | Penilaian bulanan oleh model AI: seberapa patuh suhu terhadap target, sebaran yield, dan tingkat kejadian critical. Kalau bulan ini belum ada sesi produksi, tertulis belum ada data — itu normal di awal bulan. |
 | **Prediksi AI · Acuan Hasil & Skor Performa** | Grafik skor performa (0–100) per sesi, plus acuan hasil (L/kg), estimasi liter, dan skor sesi terakhir. |
 
+Ada **dua** skor performa dan keduanya berbeda arti:
+
+- **Skor terukur** — dihitung langsung dari hasil nyata dibanding acuan yang tersimpan. Ini angka
+  yang bisa dipercaya untuk menilai sesi.
+- **Skor prediksi** — tebakan model sebelum hasil sesi diketahui. Saat ini masih kurang akurat
+  karena modelnya dilatih dari data sintetis; pakai sebagai pembanding saja.
+
 > **Penting soal angka AI:** keempat model masih dilatih dari data sintetis, belum dari data mesin
 > asli (Status Sistem menandainya "benchmark sintetis"). Jadikan prediksi sebagai **perkiraan**,
 > jangan dipakai sebagai satu-satunya dasar keputusan. Angka hasil nyata (sampah masuk, minyak
@@ -105,7 +112,43 @@ Tempat mengambil data lampau, termasuk untuk laporan program.
 
 ---
 
-## 4. Anggota
+## 4. Training Model
+
+Halaman untuk menyiapkan model AI pengganti yang dilatih dari **data produksi AMOR sendiri**,
+bukan data sintetis. Admin tidak perlu paham machine learning untuk memakainya.
+
+| Bagian | Isinya |
+|---|---|
+| **Kesiapan data latih** | Per model: berapa baris data berlabel yang sudah terkumpul, berapa minimumnya, dan apakah sudah **Siap**. |
+| **Definisi label** | Penjelasan dari mana angka "jawaban" tiap model diambil. Berguna saat ditanya penguji atau pembimbing. |
+| **Celah data** | Data yang belum dicatat sistem sehingga menahan pelatihan. Ini daftar pekerjaan untuk tim. |
+| **Konfigurasi** | Status aktif, apakah model baru dipasang otomatis, perintah trainer, dan folder model. |
+| **Riwayat training** | Sepuluh percobaan terakhir beserta statusnya. |
+
+### Dua tombolnya
+
+- **Ekspor dataset** — menyimpan data latih ke berkas CSV untuk ditinjau atau dibawa ke tim AI.
+  Tidak melatih apa pun dan tidak mengubah model.
+- **Jalankan training** — satu siklus penuh. Aman untuk diklik: kalau datanya belum cukup, prosesnya
+  berhenti sendiri dengan status **blocked** dan **tidak ada model yang diganti**.
+
+### Arti status pada riwayat
+
+| Status | Artinya |
+|---|---|
+| **blocked** | Data belum cukup. Bukan kerusakan — datasetnya tetap disimpan untuk ditinjau. |
+| **success** | Pelatihan selesai dan hasilnya lolos pemeriksaan. Perhatikan kolom "Dipromosikan". |
+| **failed** | Pelatihan atau pemeriksaan hasilnya gagal. Baca kolom Catatan, lalu teruskan ke tim teknis. |
+
+Kolom **Dipromosikan** berisi "Tidak" selama pengaturan promosi otomatis dimatikan — itu memang
+disengaja. Model baru hanya dipasang setelah tim meninjau hasilnya.
+
+> **Yang tidak bisa dilakukan halaman ini:** menyatakan model sudah layak dipakai di lapangan.
+> Validasi lapangan dan pemeriksaan keselamatan tetap pekerjaan manusia.
+
+---
+
+## 5. Anggota
 
 Daftar anggota program (ketua, anggota, operator lapangan).
 
@@ -118,7 +161,7 @@ di sini tidak membuat akun baru untuk masuk web.
 
 ---
 
-## 5. Kalau ada yang tidak wajar
+## 6. Kalau ada yang tidak wajar
 
 | Yang terlihat | Langkah |
 |---|---|
@@ -128,5 +171,7 @@ di sini tidak membuat akun baru untuk masuk web.
 | Database **Gagal** | Laporkan segera. Data sesi baru berisiko tidak tersimpan. |
 | Status mesin **Critical** | Hubungi Operator agar memeriksa reaktor. Admin tidak mematikan mesin dari web. |
 | Angka sensor diam di satu nilai | Catat jamnya, lalu cocokkan dengan **Log koneksi sistem** untuk melihat kapan data terakhir masuk. |
+| Training **failed** berulang | Baca kolom Catatan di riwayat. Bila menyebut `skl2onnx`, dependensi Python di server belum terpasang — teruskan ke tim teknis. |
+| Semua model **Belum cukup** dalam waktu lama | Normal di awal: data terkumpul seiring sesi produksi. Lihat daftar **Celah data** untuk yang perlu mulai dicatat. |
 
 Saat melaporkan, sertakan: **jam kejadian (WIB)**, **nama kartu/halaman**, dan **tulisan error apa adanya**.
