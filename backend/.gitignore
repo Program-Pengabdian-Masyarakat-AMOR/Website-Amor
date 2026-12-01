@@ -10,3 +10,7 @@ prisma/migrations/dev/
 # Firebase service account (jangan pernah di-commit)
 serviceAccount*.json
 *.pem
+
+# Training automation
+.training/
+models-backup/

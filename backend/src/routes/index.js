@@ -12,6 +12,7 @@ import ai from './ai.js';
 import system from './system.js';
 import recap from './recap.js';
 import siteContent from './siteContent.js';
+import training from './training.js';
 
 const router = Router();
 
@@ -30,5 +31,6 @@ router.use('/ai', ai);
 router.use('/system', system);
 router.use('/recap', recap);
 router.use('/site-content', siteContent);
+router.use('/training', training);
 
 export default router;

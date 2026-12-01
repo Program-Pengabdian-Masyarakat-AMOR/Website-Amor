@@ -73,6 +73,9 @@ model Prediction {
   yieldRefLPerKg Float?
   expectedOilL   Float?
   qualityScore   Float?
+  // Skor performa TERUKUR: 100 x min(1, minyak aktual / volume acuan tersimpan).
+  actualPerformanceScore Float?
+  outputRatio            Float?   // minyak aktual / volume acuan (tanpa clamp)
   aiContract     String?  // mis. "AMOR-AI-v2-..."; null = baris kontrak v1
 }
 
@@ -85,7 +88,36 @@ model FeederMovement {
   suhuTungku    Float?
   beratSampah   Float?
   aiScore       Float?
+  // Snapshot konteks saat kejadian, supaya keputusan operator dapat dipakai sebagai
+  // label pelatihan Feeder Policy dengan kontrak fitur yang lengkap.
+  pirolisisSetpointBawah Float?
+  pirolisisSetpointAtas  Float?
+  tungkuSetpointBawah    Float?
+  tungkuSetpointAtas     Float?
+  pyroTrendCPerMin       Float?
+  furnaceTrendCPerMin    Float?
+  wasteRatio             Float?
+  statusGas              Boolean?
+  statusSistem           String?
   createdAt    DateTime @default(now())
+}
+
+// Riwayat eksekusi training automation (ekspor dataset, pelatihan, promosi model).
+model TrainingRun {
+  id          Int      @id @default(autoincrement())
+  startedAt   DateTime @default(now())
+  finishedAt  DateTime?
+  status      String   // running | success | failed | blocked
+  trigger     String   // manual | cron | api
+  actor       String?
+  rows        Int      @default(0)
+  datasetDir  String?
+  metrics     String?  // JSON ringkasan kesiapan/metrik
+  message     String?
+  promoted    Boolean  @default(false)
+  contract    String?
+
+  @@index([startedAt])
 }
 
 // Konten publik yang bisa diedit role management (mis. statistik produksi landing page).
