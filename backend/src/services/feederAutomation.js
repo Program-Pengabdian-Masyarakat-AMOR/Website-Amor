@@ -1,8 +1,25 @@
-import { bandCenter, scoreFeeder } from './aiEngine.js';
+import { bandCenter, decisionThreshold, scoreFeeder } from './aiEngine.js';
 
 const VALID_MODES = new Set(['off', 'observe', 'auto']);
-let mode = VALID_MODES.has(process.env.AI_FEEDER_MODE) ? process.env.AI_FEEDER_MODE : 'observe';
-const threshold = Number(process.env.AI_FEEDER_THRESHOLD) || 0.62;
+
+// Kontrak AI v2 memposisikan model feeder sebagai DECISION SUPPORT untuk operator:
+// keluaran model tidak boleh menggerakkan aktuator sebelum divalidasi pada mesin nyata
+// (lihat laporan BAB III, "Sistem tidak memiliki mekanisme pemberian perintah aktuator
+// secara langsung" dan manifest production_ready: false).
+// AUTO karena itu TERKUNCI, kecuali tim membukanya sadar lewat AI_FEEDER_ALLOW_AUTO=true.
+const autoUnlocked = String(process.env.AI_FEEDER_ALLOW_AUTO || '').toLowerCase() === 'true';
+const AUTO_LOCK_REASON =
+  'Model feeder v2.1 masih berstatus decision support (production_ready: false) dan belum divalidasi pada mesin AMOR. '
+  + 'Buka hanya setelah validasi lapangan dengan menyetel AI_FEEDER_ALLOW_AUTO=true.';
+
+// Empat tingkat rekomendasi sesuai laporan: MONITOR, REVIEW, PRIORITY_REVIEW, INHIBITED.
+export const RECOMMENDATION_LEVELS = ['MONITOR', 'REVIEW', 'PRIORITY_REVIEW', 'INHIBITED'];
+// Selisih probabilitas di bawah ambang yang masih layak ditinjau operator.
+const reviewMargin = Math.min(0.3, Math.max(0.01, Number(process.env.AI_FEEDER_REVIEW_MARGIN) || 0.08));
+
+const requestedMode = VALID_MODES.has(process.env.AI_FEEDER_MODE) ? process.env.AI_FEEDER_MODE : 'observe';
+let mode = requestedMode === 'auto' && !autoUnlocked ? 'observe' : requestedMode;
+const threshold = Number(process.env.AI_FEEDER_THRESHOLD) || decisionThreshold('feeder') || 0.41;
 const evalMs = Math.max(1000, Number(process.env.AI_FEEDER_EVAL_MS) || 5000);
 const pulseMs = Math.max(500, Number(process.env.AI_FEEDER_PULSE_MS) || 4000);
 const cooldownMs = Math.max(1000, Number(process.env.AI_FEEDER_COOLDOWN_MS) || 20000);
@@ -48,12 +65,23 @@ export function initFeederAutomation({ io, apply, readControl }) {
   ioRef = io;
   applyFeeder = apply;
   getControl = readControl;
-  console.log(`[ai-feeder] mode=${mode}, threshold=${threshold}, pulse<=${pulseMs}ms, cooldown=${cooldownMs}ms, MPC=${mpcHorizonSec}s`);
+  console.log(
+    `[ai-feeder] mode=${mode}, threshold=${threshold}, pulse<=${pulseMs}ms, cooldown=${cooldownMs}ms, MPC=${mpcHorizonSec}s, `
+    + `auto=${autoUnlocked ? 'terbuka' : 'TERKUNCI'}`
+  );
+  if (requestedMode === 'auto' && !autoUnlocked) {
+    console.warn('[ai-feeder] AI_FEEDER_MODE=auto diturunkan ke observe:', AUTO_LOCK_REASON);
+  }
 }
 
 export async function setFeederAutomationMode(next) {
   const clean = String(next || '').toLowerCase();
   if (!VALID_MODES.has(clean)) throw new Error('Mode feeder harus off, observe, atau auto.');
+  if (clean === 'auto' && !autoUnlocked) {
+    const err = new Error(`AUTO terkunci. ${AUTO_LOCK_REASON}`);
+    err.status = 423; // Locked
+    throw err;
+  }
   const previousMode = mode;
   mode = clean;
   modeChangedAt = new Date().toISOString();
@@ -135,8 +163,22 @@ async function move(value, meta) {
 
 function emitDecision(decision) {
   const control = getControl?.();
+  // Aksi/engine yang menandakan model dilarang merekomendasikan feed.
+  const blocked = decision.engine === 'safety'
+    || decision.engine === 'guard'
+    || decision.engine === 'none'
+    || decision.engine === 'unavailable'
+    || decision.engine === 'error'
+    || ['disabled', 'force-off', 'hold-off'].includes(decision.action);
   lastDecision = {
     ...decision,
+    recommendation: recommendationLevel({
+      probability: decision.probability,
+      blocked,
+      desired: decision.desired === true,
+      overridden: decision.overridden === true,
+      cooledDown: decision.cooled_down !== false,
+    }),
     timestamp: new Date().toISOString(),
     mode,
     setpoint: control ? {
@@ -145,6 +187,24 @@ function emitDecision(decision) {
     } : null,
   };
   if (ioRef) ioRef.to('telemetry').emit('ai-feeder-decision', lastDecision);
+}
+
+/**
+ * Tingkat rekomendasi untuk operator (bukan perintah aktuator):
+ * - INHIBITED       : model tidak boleh merekomendasikan feed (interlock, gas, mesin tidak
+ *                     running, setpoint di luar envelope, data/model tidak tersedia).
+ * - PRIORITY_REVIEW : probabilitas lolos ambang DAN proyeksi MPC membaik → segera ditinjau.
+ * - REVIEW          : lolos ambang tetapi MPC memilih hold, mendekati ambang, atau tertahan
+ *                     cooldown / override manual → layak diperiksa.
+ * - MONITOR         : tidak ada indikasi perlu menambah bahan baku; cukup dipantau.
+ */
+function recommendationLevel({ probability, blocked, desired, overridden, cooledDown }) {
+  if (blocked) return 'INHIBITED';
+  if (probability == null) return 'INHIBITED';
+  const passed = probability >= threshold;
+  if (passed && desired && !overridden && cooledDown) return 'PRIORITY_REVIEW';
+  if (passed || probability >= threshold - reviewMargin) return 'REVIEW';
+  return 'MONITOR';
 }
 
 function pushTrendSample(t) {
@@ -185,6 +245,11 @@ function currentTrends() {
     furnace_c_per_min: Number(linearTrendPerMinute('furnace').toFixed(3)),
     samples: trendHistory.length,
   };
+}
+
+/** Tren suhu online (°C/menit) — dipakai juga oleh fitur pyro_trend_norm model yield. */
+export function getCurrentTrends() {
+  return currentTrends();
 }
 
 function mpcPlan(t, control, score, trends) {
@@ -320,6 +385,7 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
       emitDecision({
         probability: score.probability,
         desired,
+        cooled_down: cooledDown,
         action: 'observe-only',
         reason: desired ? `ONNX + MPC merekomendasikan pulse ${(mpc.pulse_ms / 1000).toFixed(1)} s` : 'ONNX + MPC merekomendasikan hold',
         engine: score.engine,
@@ -331,7 +397,7 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
     }
 
     if (overridden) {
-      emitDecision({ probability: score.probability, desired, action: 'manual-override', reason: 'override operator masih aktif', engine: score.engine, overridden: true, trends, mpc });
+      emitDecision({ probability: score.probability, desired, cooled_down: cooledDown, action: 'manual-override', reason: 'override operator masih aktif', engine: score.engine, overridden: true, trends, mpc });
       return lastDecision;
     }
 
@@ -352,10 +418,10 @@ export async function evaluateFeederTelemetry(t, { force = false } = {}) {
         move(false, { source: 'ai', reason: `MPC pulse ${plannedPulseMs} ms selesai`, aiScore: score.probability, telemetry: t })
           .catch((e) => console.error('[ai-feeder] gagal menutup pulse:', e.message));
       }, plannedPulseMs);
-      emitDecision({ probability: score.probability, desired, action: 'pulse-on', reason: `MPC pulse ${plannedPulseMs} ms`, engine: score.engine, overridden: false, trends, mpc });
+      emitDecision({ probability: score.probability, desired, cooled_down: true, action: 'pulse-on', reason: `MPC pulse ${plannedPulseMs} ms`, engine: score.engine, overridden: false, trends, mpc });
     } else {
       const reason = !desired ? 'MPC memilih hold' : control.feeder ? 'pulse sedang aktif' : 'cooldown belum selesai';
-      emitDecision({ probability: score.probability, desired, action: 'hold', reason, engine: score.engine, overridden: false, trends, mpc });
+      emitDecision({ probability: score.probability, desired, cooled_down: cooledDown, action: 'hold', reason, engine: score.engine, overridden: false, trends, mpc });
     }
     return lastDecision;
   } finally {
@@ -374,6 +440,12 @@ export function getFeederAutomationStatus() {
   return {
     mode,
     threshold,
+    // AUTO tetap tampil di UI tetapi terkunci sampai model divalidasi di mesin nyata.
+    auto_locked: !autoUnlocked,
+    auto_lock_reason: autoUnlocked ? null : AUTO_LOCK_REASON,
+    recommendation: lastDecision?.recommendation || null,
+    recommendation_levels: RECOMMENDATION_LEVELS,
+    review_margin: reviewMargin,
     eval_ms: evalMs,
     pulse_ms_max: pulseMs,
     cooldown_ms: cooldownMs,
