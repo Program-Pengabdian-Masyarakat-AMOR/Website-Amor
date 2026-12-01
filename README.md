@@ -3,6 +3,12 @@
 Website publik dan dashboard mesin pirolisis. Frontend berada di `frontend/`, backend di `backend/`.
 Panduan masing-masing aplikasi tersedia di README folder tersebut.
 
+## Panduan pemakaian
+
+Panduan operasional untuk pengguna akhir (tanpa istilah teknis) ada di [panduan/](panduan/README.md):
+[Admin](panduan/admin.md) · [Operator](panduan/operator.md) · [Management](panduan/manajemen.md).
+Dokumen di bawah ini ditujukan untuk pengembang dan pengelola server.
+
 ## Pemeriksaan lokal
 
 Butuh Node.js 20.6+ dan Google Chrome. Instal dependency di root, `frontend/`, dan `backend/` menggunakan `npm ci`.
