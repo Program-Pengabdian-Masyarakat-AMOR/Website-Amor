@@ -5,7 +5,7 @@ import { filterTanggal } from '../../backend/src/lib/dateRange.js';
 // Tidak mengirim request, menjalankan build, migrasi, seed, atau mengakses SSH.
 const input = process.env;
 const fail = (message) => { throw new Error(`[deployment-smoke] ${message}`); };
-if (input.DEPLOY_SMOKE_ENABLED !== '1') fail('Belum diaktifkan. Baca tests/deployment/PLAN.md sebelum menyiapkan konfigurasi.');
+if (input.DEPLOY_SMOKE_ENABLED !== '1') fail('Belum diaktifkan. Setel DEPLOY_SMOKE_ENABLED=1 dan lengkapi konfigurasi target lebih dulu.');
 let target;
 try { target = new URL(input.DEPLOY_SMOKE_BASE_URL); } catch { fail('BASE_URL harus berupa URL HTTPS lengkap.'); }
 if (target.protocol !== 'https:' || target.username || target.password || target.pathname !== '/' || target.search || target.hash) fail('BASE_URL harus berupa origin HTTPS tanpa path, query, atau kredensial.');

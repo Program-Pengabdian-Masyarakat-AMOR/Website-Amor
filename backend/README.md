@@ -17,8 +17,8 @@ Diagram lengkap ada di `docs/diagrams/`.
 
 ### Deployment
 
-Panduan rilis terbaru (backup, environment, migrasi, build, verifikasi dan rollback):
-[DEPLOYMENT.md](../DEPLOYMENT.md). Gunakan `npm ci` untuk memasang versi dari lockfile.
+Gunakan `npm ci` untuk memasang versi dari lockfile, lalu `npx prisma migrate deploy`
+sebelum menjalankan build produksi.
 Rilis terbaru juga menambah tabel `SystemConnectionLog`. Contoh akun di bawah hanya diperlukan
 untuk penyiapan role pertama kali, bukan setiap pembaruan.
 

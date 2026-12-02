@@ -15,7 +15,7 @@ const AI_MODES = [
   { key: 'auto', label: 'AUTO', desc: 'Menggerakkan feeder fisik. Terkunci sampai model divalidasi pada mesin nyata.' },
 ];
 
-// Empat tingkat rekomendasi kontrak AI v2 (lihat AI-V2-KONTRAK.md).
+// Empat tingkat rekomendasi kontrak AI v2.
 const REKOMENDASI = {
   MONITOR: { label: 'MONITOR', cls: 'bg-permukaan-2 text-tinta-60 border-border', desc: 'Tidak ada indikasi perlu menambah bahan baku.' },
   REVIEW: { label: 'REVIEW', cls: 'bg-warning-bg text-warning-teks border-[#ECD7A6]', desc: 'Layak diperiksa operator sebelum menambah bahan baku.' },

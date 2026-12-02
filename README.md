@@ -10,13 +10,13 @@ Yield (acuan hasil **L/kg**), Quality (**skor performa 0–100**), Feeder (rekom
 dan Monthly Health. Kontraknya *breaking* dibanding v1 — arti keluaran Yield berubah dari persen
 menjadi L/kg, dan model Feeder kini **decision support** sehingga mode AUTO dikunci.
 
-Rincian kontrak, skala fitur, celah data yang masih terbuka, dan tingkat rekomendasi
-MONITOR/REVIEW/PRIORITY_REVIEW/INHIBITED ada di [AI-V2-KONTRAK.md](AI-V2-KONTRAK.md).
+Tingkat rekomendasi feeder: MONITOR, REVIEW, PRIORITY_REVIEW, INHIBITED.
+Kontrak keluaran, urutan fitur dan skalanya tercatat di `backend/models/model_manifest.json`.
 
 Model ini masih dilatih dari benchmark sintetis. Penggantinya dari data produksi nyata disiapkan
 oleh **training automation**: ekspor dataset dengan kontrak fitur yang sama, gerbang kesiapan data,
 pelatihan lewat `ai/train.py`, validasi artifact, dan promosi bergerbang dengan backup —
-lihat [TRAINING-AUTOMATION.md](TRAINING-AUTOMATION.md) dan halaman admin **Training Model**.
+seluruhnya dijalankan dari halaman admin **Training Model**.
 
 ```sh
 npm --prefix backend run training:status    # kesiapan data latih
@@ -41,12 +41,6 @@ kalibrasi densitas.
 Perubahan ini menyertakan migrasi `20261201210000_ai_v2_quality_and_yield_reference`,
 `20261201220000_measured_performance_score`, `20261201230000_training_automation`, dan
 `20261201240000_production_readiness`.
-
-## Panduan pemakaian
-
-Panduan operasional untuk pengguna akhir (tanpa istilah teknis) ada di [panduan/](panduan/README.md):
-[Admin](panduan/admin.md) · [Operator](panduan/operator.md) · [Management](panduan/manajemen.md).
-Dokumen di bawah ini ditujukan untuk pengembang dan pengelola server.
 
 ## Pemeriksaan lokal
 
@@ -129,12 +123,8 @@ Mode cepat tanpa jendela browser tetap tersedia melalui `npm run test:smoke`.
 
 ## Rancangan smoke test deployment
 
-Panduan pemasangan rilis, migrasi, backup, verifikasi dan rollback untuk pengelola server tersedia
-di [DEPLOYMENT.md](DEPLOYMENT.md). Hasil audit dan batas verifikasi ada di [AUDIT.md](AUDIT.md).
-Kecocokan lingkungan VPS yang diperiksa read-only tersedia di [VPS_READINESS.md](VPS_READINESS.md).
-
-Rancangan pengujian deployment tersedia di [tests/deployment/PLAN.md](tests/deployment/PLAN.md),
-termasuk matriks otomatis/manual, konfigurasi contoh dan manifest referensi CSV.
+Skenario pengujian deployment ada di `tests/deployment/`, termasuk konfigurasi contoh
+(`settings.mjs`) dan manifest referensi CSV.
 Template deployment belum dijalankan; terpisah dari tes lokal/demo dan memerlukan aktivasi serta persetujuan target eksplisit.
 
 ## Perubahan koneksi dan CSV

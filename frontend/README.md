@@ -28,8 +28,8 @@ hasil olahan.
 
 ## Menjalankan secara lokal
 
-Gunakan [Node.js](https://nodejs.org/) 22.23.1 seperti VPS atau 24.15.0 seperti lingkungan lokal awal. Lihat [panduan deployment](../DEPLOYMENT.md)
-untuk build produksi dengan API dan Socket.IO pada origin yang sama.
+Gunakan [Node.js](https://nodejs.org/) 22.23.1 seperti VPS atau 24.15.0 seperti lingkungan lokal awal.
+Pada build produksi, API dan Socket.IO dilayani dari origin yang sama.
 
 ```bash
 # pasang dependency

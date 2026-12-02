@@ -301,7 +301,7 @@ export function bandQuality(value, band, fallback) {
 
 /**
  * Lima fitur kondisi proses yang dipakai BERSAMA oleh model yield dan quality,
- * dengan skala yang sama seperti kontrak v1 (lihat AI-V2-KONTRAK.md (akar repo)):
+ * dengan skala yang sama seperti kontrak v1 (lihat backend/models/model_manifest.json):
  * 0 massa input / 20 kg
  * 1 suhu pirolisis absolut dinormalisasi dari 300..500 °C
  * 2 suhu tungku absolut dinormalisasi dari 500..1000 °C
@@ -346,7 +346,7 @@ function processFeatures({ inputKg, pyroC, furnaceC, pyroBand, furnaceBand }) {
  * waste_ratio menurut laporan bersumber dari catatan komposisi bahan baku oleh
  * operator. Bila `wasteRatio` dipasok (0..1), nilai itu dipakai apa adanya; bila
  * tidak ada, backend memakai proksi sisa bahan baku ÷ total masuk dan hal ini
- * dicatat sebagai celah data di AI-V2-KONTRAK.md.
+ * dicatat sebagai celah data pada manifest model.
  */
 export async function predictYieldReference({
   inputKg,
